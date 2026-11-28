@@ -1,5 +1,11 @@
 # Changelog
 
+## v1.1.41
+
+### Changed
+
+Add card color and isExpired fields
+
 ## v1.1.40
 
 ### Changed
