@@ -67,6 +67,18 @@ export type CardFolderResponse = {
 
 const digitsOnly = (raw: unknown): string => String(raw ?? '').replace(/\D/g, '');
 
+/** Normalize UI accent to `#RRGGBB` (or null). Accepts `#rgb` / `RRGGBB` / `#RRGGBB`. */
+const normalizeColorHex = (raw: unknown): string | null => {
+  if (raw == null) return null;
+  let v = String(raw).trim().toUpperCase();
+  if (!v || v === 'NULL') return null;
+  if (!v.startsWith('#')) v = `#${v}`;
+  if (/^#[0-9A-F]{3}$/.test(v)) {
+    v = `#${v[1]}${v[1]}${v[2]}${v[2]}${v[3]}${v[3]}`;
+  }
+  return /^#[0-9A-F]{6}$/.test(v) ? v : null;
+};
+
 const normalizeCardType = (raw: unknown): CardType => {
   const v = String(raw || 'credit').toLowerCase().trim();
   return (CARD_TYPES as readonly string[]).includes(v) ? (v as CardType) : 'other';
@@ -106,7 +118,7 @@ export const toCardResponse = (
     name: String(doc.name || 'Card'),
     cardType: normalizeCardType(doc.cardType),
     brand: doc.brand != null ? String(doc.brand) : null,
-    color: doc.color != null ? String(doc.color) : null,
+    color: normalizeColorHex(doc.color),
     last4: doc.last4 != null ? String(doc.last4) : null,
     folderId,
     isFavorite: Boolean(doc.isFavorite),
@@ -226,7 +238,7 @@ export const createCard = async (
     name,
     cardType: normalizeCardType(input.cardType),
     brand: input.brand != null ? String(input.brand).trim() || detectBrand(pan) : detectBrand(pan),
-    color: input.color != null ? String(input.color).trim() || null : null,
+    color: normalizeColorHex(input.color),
     last4: pan.length >= 4 ? pan.slice(-4) : null,
     folderId: folderCheck.folderId,
     isFavorite: Boolean(input.isFavorite),
@@ -318,7 +330,7 @@ export const updateCard = async (
   }
   if (input.cardType !== undefined) $set.cardType = normalizeCardType(input.cardType);
   if (input.color !== undefined) {
-    $set.color = input.color != null ? String(input.color).trim() || null : null;
+    $set.color = normalizeColorHex(input.color);
   }
   if (input.folderId !== undefined) $set.folderId = folderCheck.folderId;
   if (input.isFavorite !== undefined) $set.isFavorite = Boolean(input.isFavorite);
