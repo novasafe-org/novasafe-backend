@@ -25,6 +25,8 @@ const cardDefinition = {
   last4: { type: String, default: null },
   folderId: { type: objectIdType, default: null, sparse: true },
   isFavorite: { type: Boolean, default: false },
+  /** User-marked expired — shown muted under Expired on cards home. */
+  isExpired: { type: Boolean, default: false },
   /** Stored reminder preferences only — no scheduler in v1. */
   reminders: {
     type: {
@@ -40,6 +42,8 @@ const cardDefinition = {
 };
 
 export const CardSchema = createBaseSchema(cardDefinition);
+
+CardSchema.index({ userId: 1, isExpired: 1, deleted: 1 });
 
 export const CARD_MODEL_NAME = 'Card';
 export const CARD_COLLECTION = COLLECTIONS.cards;

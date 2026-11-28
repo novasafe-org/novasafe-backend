@@ -42,6 +42,7 @@ export type CardResponse = {
   last4: string | null;
   folderId: string | null;
   isFavorite: boolean;
+  isExpired: boolean;
   reminders: CardReminders;
   holderName: string | null;
   cardNumber: string | null;
@@ -109,6 +110,7 @@ export const toCardResponse = (
     last4: doc.last4 != null ? String(doc.last4) : null,
     folderId,
     isFavorite: Boolean(doc.isFavorite),
+    isExpired: Boolean(doc.isExpired),
     reminders: {
       paymentDue: Boolean(reminders.paymentDue),
       dueDate: reminders.dueDate != null ? String(reminders.dueDate) : null,
@@ -186,6 +188,7 @@ export type CreateCardInput = {
   color?: string | null;
   folderId?: string | null;
   isFavorite?: boolean;
+  isExpired?: boolean;
   reminders?: CardReminders;
   cardNumber?: string | null;
   cvv?: string | null;
@@ -227,6 +230,7 @@ export const createCard = async (
     last4: pan.length >= 4 ? pan.slice(-4) : null,
     folderId: folderCheck.folderId,
     isFavorite: Boolean(input.isFavorite),
+    isExpired: Boolean(input.isExpired),
     reminders: {
       paymentDue: Boolean(input.reminders?.paymentDue),
       dueDate: input.reminders?.dueDate != null ? String(input.reminders.dueDate) : null,
@@ -318,6 +322,7 @@ export const updateCard = async (
   }
   if (input.folderId !== undefined) $set.folderId = folderCheck.folderId;
   if (input.isFavorite !== undefined) $set.isFavorite = Boolean(input.isFavorite);
+  if (input.isExpired !== undefined) $set.isExpired = Boolean(input.isExpired);
   if (input.reminders !== undefined) {
     const prev = ((existing as { reminders?: CardReminders }).reminders || {}) as CardReminders;
     $set.reminders = {
