@@ -304,3 +304,28 @@ export const nasCreateFolder = async (input: {
     path: String(data?.path || `${input.parentPath}/${input.name}`),
   };
 };
+
+/** Rename a directory via NAS-Control `POST /files/folders/rename`. */
+export const nasRenameFolder = async (input: {
+  path: string;
+  newName: string;
+}): Promise<{ path: string }> => {
+  const { data } = await nasRequest<{ path?: string }>({
+    method: 'POST',
+    path: '/files/folders/rename',
+    json: {
+      path: input.path,
+      new_name: input.newName,
+    },
+  });
+  return { path: String(data?.path || '') };
+};
+
+/** Delete a directory via NAS-Control `POST /files/folders/delete`. */
+export const nasDeleteFolder = async (path: string): Promise<void> => {
+  await nasRequest({
+    method: 'POST',
+    path: '/files/folders/delete',
+    json: { path },
+  });
+};

@@ -39,4 +39,6 @@ export interface StorageDriver {
   delete(storageKey: string): Promise<void>;
   /** Create a directory on the backing store (idempotent if already present). */
   ensureFolder(input: StorageEnsureFolderInput): Promise<StorageEnsureFolderResult>;
+  renameFolder(input: { path: string; newName: string }): Promise<{ path: string }>;
+  deleteFolder(path: string): Promise<void>;
 };

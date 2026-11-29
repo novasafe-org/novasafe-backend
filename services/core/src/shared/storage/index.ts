@@ -16,6 +16,8 @@ export {
   safeStorageDownload,
   safeStorageDeleteBestEffort,
   safeStorageEnsureFolder,
+  safeStorageRenameFolder,
+  safeStorageDeleteFolderBestEffort,
   toStorageError,
 } from './storage-safe';
 export {

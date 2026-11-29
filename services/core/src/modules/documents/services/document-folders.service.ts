@@ -5,7 +5,11 @@ import {
   StorageError,
   StorageErrorCodes,
   buildDocumentFolderCreateArgs,
+  buildDocumentsDirectoryPath,
+  safeStorageDeleteBestEffort,
+  safeStorageDeleteFolderBestEffort,
   safeStorageEnsureFolder,
+  safeStorageRenameFolder,
   sanitizePathSegment,
 } from '../../../shared/storage';
 
@@ -22,6 +26,9 @@ const activeFilter = (userId: string, extra: Record<string, unknown> = {}) => ({
 });
 
 const HEX_COLOR_RE = /^#([0-9A-Fa-f]{6}|[0-9A-Fa-f]{3})$/;
+
+const escapeRegex = (value: string): string =>
+  value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 export const normalizeDocFolderColor = (raw: unknown): string | null => {
   if (raw === undefined || raw === null || raw === '') return null;
@@ -185,7 +192,7 @@ export const createDocumentFolder = async (
 
   const siblingName = {
     name: {
-      $regex: `^${nameCheck.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`,
+      $regex: `^${escapeRegex(nameCheck.name)}$`,
       $options: 'i',
     },
   };
@@ -238,4 +245,192 @@ export const createDocumentFolder = async (
     ok: true,
     folder: toDocumentFolderResponse({ ...doc, _id: result.insertedId }),
   };
+};
+
+export const renameDocumentFolder = async (
+  userId: string,
+  folderId: string,
+  input: { name: string },
+): Promise<
+  { ok: true; folder: DocumentFolderResponse } | { ok: false; message: string; status?: number }
+> => {
+  const folder = await getDocumentFolderById(userId, folderId);
+  if (!folder) {
+    return { ok: false, message: 'Document folder not found', status: 404 };
+  }
+
+  const nameCheck = validateFolderNameWords(input.name);
+  if (nameCheck.ok === false) {
+    return { ok: false, message: nameCheck.message, status: 400 };
+  }
+
+  const segment = sanitizePathSegment(nameCheck.name, '');
+  if (!segment) {
+    return { ok: false, message: 'Folder name is invalid', status: 400 };
+  }
+
+  const siblingName = {
+    name: {
+      $regex: `^${escapeRegex(nameCheck.name)}$`,
+      $options: 'i',
+    },
+  };
+  const siblingParent = folder.parentId
+    ? { parentId: new ObjectId(folder.parentId) }
+    : rootParentClause;
+
+  const existing = await db.findOne(
+    COLLECTIONS.documentFolders,
+    activeFilter(userId, {
+      $and: [siblingName, siblingParent, { _id: { $ne: folder._id } }],
+    }),
+  );
+  if (existing) {
+    return {
+      ok: false,
+      message: 'A folder with this name already exists here',
+      status: 409,
+    };
+  }
+
+  const oldPath = folder.relativePath;
+  const slash = oldPath.lastIndexOf('/');
+  const parentPath = slash >= 0 ? oldPath.slice(0, slash) : '';
+  const newRelativePath = parentPath ? `${parentPath}/${segment}` : segment;
+
+  if (newRelativePath !== oldPath) {
+    try {
+      const nasPath = buildDocumentsDirectoryPath(userId, oldPath);
+      await safeStorageRenameFolder({ path: nasPath, newName: segment });
+    } catch (err) {
+      if (err instanceof StorageError) {
+        return { ok: false, message: err.message, status: err.statusCode };
+      }
+      return {
+        ok: false,
+        message: 'Could not rename the folder on storage. Please try again.',
+        status: 502,
+      };
+    }
+  }
+
+  const now = new Date();
+  await db.updateOne(
+    COLLECTIONS.documentFolders,
+    { _id: folder._id },
+    { $set: { name: nameCheck.name, relativePath: newRelativePath, updatedAt: now } },
+  );
+
+  if (newRelativePath !== oldPath) {
+    const descendants = await db.findMany(
+      COLLECTIONS.documentFolders,
+      activeFilter(userId, {
+        relativePath: { $regex: `^${escapeRegex(oldPath)}/` },
+      }),
+      { limit: 1000 },
+    );
+    for (const row of descendants) {
+      const id = (row as { _id?: ObjectId })._id;
+      const rel = String((row as { relativePath?: string }).relativePath || '');
+      if (!id || !rel.startsWith(`${oldPath}/`)) continue;
+      const nextRel = `${newRelativePath}${rel.slice(oldPath.length)}`;
+      await db.updateOne(
+        COLLECTIONS.documentFolders,
+        { _id: id },
+        { $set: { relativePath: nextRel, updatedAt: now } },
+      );
+    }
+  }
+
+  const updated = await getDocumentFolderById(userId, folderId);
+  if (!updated) {
+    return { ok: false, message: 'Document folder not found', status: 404 };
+  }
+  const { _id: _drop, ...resp } = updated;
+  return { ok: true, folder: resp };
+};
+
+export const deleteDocumentFolder = async (
+  userId: string,
+  folderId: string,
+): Promise<{ ok: true } | { ok: false; message: string; status?: number }> => {
+  const folder = await getDocumentFolderById(userId, folderId);
+  if (!folder) {
+    return { ok: false, message: 'Document folder not found', status: 404 };
+  }
+
+  const rootPath = folder.relativePath;
+  const subtreeFolders = await db.findMany(
+    COLLECTIONS.documentFolders,
+    activeFilter(userId, {
+      $or: [
+        { _id: folder._id },
+        { relativePath: { $regex: `^${escapeRegex(rootPath)}/` } },
+      ],
+    }),
+    { limit: 1000 },
+  );
+
+  const folderObjectIds = subtreeFolders
+    .map((r) => (r as { _id?: ObjectId })._id)
+    .filter((id): id is ObjectId => Boolean(id));
+
+  const now = new Date();
+
+  if (folderObjectIds.length > 0) {
+    const docs = await db.findMany(
+      COLLECTIONS.documents,
+      activeFilter(userId, { folderId: { $in: folderObjectIds } }),
+      { limit: 5000 },
+    );
+    for (const doc of docs) {
+      const id = (doc as { _id?: ObjectId })._id;
+      const storageKey = (doc as { storageKey?: string | null }).storageKey;
+      if (!id) continue;
+      await db.updateOne(
+        COLLECTIONS.documents,
+        { _id: id, ...userFilter(userId), deleted: { $ne: true } },
+        {
+          $set: {
+            deleted: true,
+            deletedAt: now,
+            updatedAt: now,
+            storageKey: null,
+          },
+        },
+      );
+      if (storageKey) {
+        await safeStorageDeleteBestEffort(storageKey, {
+          userId,
+          documentId: id.toString(),
+          op: 'deleteDocumentFolder',
+        });
+      }
+    }
+  }
+
+  await db.updateMany(
+    COLLECTIONS.documentFolders,
+    {
+      _id: { $in: folderObjectIds },
+      ...userFilter(userId),
+      deleted: { $ne: true },
+    },
+    {
+      $set: {
+        deleted: true,
+        deleted_at: now,
+        updatedAt: now,
+      },
+    },
+  );
+
+  const nasPath = buildDocumentsDirectoryPath(userId, rootPath);
+  await safeStorageDeleteFolderBestEffort(nasPath, {
+    userId,
+    folderId,
+    op: 'deleteDocumentFolder',
+  });
+
+  return { ok: true };
 };
