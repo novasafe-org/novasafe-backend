@@ -1,7 +1,9 @@
 import type { Request, Response } from 'express';
+import { Readable } from 'stream';
 import { ObjectId } from '../../../database/object-id';
 import { ShareResourceType } from '../../../database/schemas/sharing';
 import { AppError } from '../../../shared/errors';
+import { logger } from '../../../shared/logger';
 import { StorageErrorCodes } from '../../../shared/storage';
 import {
   ACCESS_REVOKED_ERROR,
@@ -116,6 +118,27 @@ const mimeFromFilename = (filename: string): string | undefined => {
     default:
       return undefined;
   }
+};
+
+const safeFilenameBase = (raw?: string | null): string => {
+  const source = (raw || '').trim();
+  if (!source) return 'document';
+  // Re-encode through Buffer to avoid URI/header failures on malformed UTF-16.
+  const repaired = Buffer.from(source, 'utf8')
+    .toString('utf8')
+    .replace(/[\u0000-\u001f\u007f]/g, '')
+    .trim();
+  return repaired || 'document';
+};
+
+const buildSafeAttachmentDisposition = (rawName?: string | null): string => {
+  const base = safeFilenameBase(rawName);
+  const asciiFallback = base
+    .replace(/[^\x20-\x7E]/g, '_')
+    .replace(/["\\]/g, '_')
+    .slice(0, 120) || 'document';
+  const encoded = encodeURIComponent(base);
+  return `attachment; filename="${asciiFallback}"; filename*=UTF-8''${encoded}`;
 };
 
 /** Prefer concrete MIME from body/part; fall back to extension so PDFs are not stored as octet-stream. */
@@ -311,23 +334,61 @@ export const downloadDocumentHandler = async (req: Request, res: Response): Prom
     const { doc, upstream } = await downloadDocument(resolved.ownerUserId, req.params.id);
     const contentType =
       upstream.headers.get('content-type') || doc.mimeType || 'application/octet-stream';
-    const disposition =
-      upstream.headers.get('content-disposition') ||
-      `attachment; filename="${encodeURIComponent(doc.title || 'document')}"`;
+    const upstreamDisposition = upstream.headers.get('content-disposition');
+    const fallbackDisposition = buildSafeAttachmentDisposition(doc.title || undefined);
 
     res.status(upstream.status === 206 ? 206 : 200);
     res.setHeader('Content-Type', contentType);
-    res.setHeader('Content-Disposition', disposition);
+    try {
+      res.setHeader('Content-Disposition', upstreamDisposition || fallbackDisposition);
+    } catch (headerErr) {
+      logger.warn('Invalid upstream content-disposition; falling back', {
+        docId: req.params.id,
+        header: upstreamDisposition,
+        err: headerErr instanceof Error ? headerErr.message : String(headerErr),
+      });
+      res.setHeader('Content-Disposition', fallbackDisposition);
+    }
     const len = upstream.headers.get('content-length');
     if (len) res.setHeader('Content-Length', len);
     const range = upstream.headers.get('content-range');
     if (range) res.setHeader('Content-Range', range);
-
-    const buf = Buffer.from(await upstream.arrayBuffer());
-    res.send(buf);
+    const upstreamBody = upstream.body;
+    if (!upstreamBody) {
+      throw new AppError(
+        'Document storage returned an empty response body.',
+        502,
+        StorageErrorCodes.STORAGE_UPSTREAM_ERROR,
+      );
+    }
+    const nodeStream = Readable.fromWeb(upstreamBody as unknown as globalThis.ReadableStream<Uint8Array>);
+    nodeStream.on('error', (streamErr) => {
+      logger.error('Document download stream failed', {
+        docId: req.params.id,
+        err: streamErr instanceof Error ? streamErr.message : String(streamErr),
+      });
+      if (!res.headersSent) {
+        res.status(502).json({
+          success: false,
+          code: StorageErrorCodes.STORAGE_UPSTREAM_ERROR,
+          message: 'Document download failed while streaming from storage.',
+        });
+      } else {
+        res.destroy(streamErr instanceof Error ? streamErr : new Error(String(streamErr)));
+      }
+    });
+    nodeStream.pipe(res);
   } catch (err) {
     if (sendAppError(res, err)) return;
-    throw err;
+    logger.error('Unhandled document download error', {
+      docId: req.params.id,
+      err: err instanceof Error ? err.message : String(err),
+    });
+    res.status(502).json({
+      success: false,
+      code: StorageErrorCodes.STORAGE_UPSTREAM_ERROR,
+      message: 'Could not download the document. Please try again.',
+    });
   }
 };
 
