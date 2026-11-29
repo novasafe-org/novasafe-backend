@@ -1,5 +1,11 @@
 # Changelog
 
+## v1.1.42
+
+### Changed
+
+feat(documents): nested document folders under NAS documents/
+
 ## v1.1.41
 
 ### Changed
