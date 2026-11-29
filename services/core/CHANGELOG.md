@@ -1,5 +1,11 @@
 # Changelog
 
+## v1.1.44
+
+### Changed
+
+Document folder rename/delete + document shares
+
 ## v1.1.43
 
 ### Changed
