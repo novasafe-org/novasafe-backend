@@ -351,13 +351,61 @@ export const assertRecipientShareAccess = async (
   if (doc.status === ShareStatus.Revoked || isDeniedRecipientStatus(mine.status)) {
     return { ok: false, error: { ...ACCESS_REVOKED_ERROR } };
   }
+  const marked = maybeMarkExpired(doc);
+  if (
+    marked.status === ShareStatus.Expired ||
+    (doc.expiresAt && new Date(doc.expiresAt).getTime() <= Date.now())
+  ) {
+    return { ok: false, error: { code: 'SHARE_EXPIRED', message: 'This share has expired' } };
+  }
   if (doc.status !== ShareStatus.Active) {
     return { ok: false, error: { code: 'SHARE_NOT_FOUND', message: 'Share not found' } };
   }
-  if (doc.expiresAt && new Date(doc.expiresAt).getTime() <= Date.now()) {
-    return { ok: false, error: { code: 'SHARE_EXPIRED', message: 'This share has expired' } };
-  }
   return { ok: true, shareId: doc._id.toString() };
+};
+
+/**
+ * Soft-revoke every active share of a resource when the owner deletes it.
+ * Best-effort — callers should not fail the delete if this throws.
+ */
+export const revokeSharesForDeletedResource = async (
+  ownerId: string,
+  resourceId: string,
+  resourceTypeRaw?: unknown,
+): Promise<void> => {
+  if (!ObjectId.isValid(ownerId) || !ObjectId.isValid(resourceId)) return;
+  const resourceType = parseResourceType(resourceTypeRaw);
+  const now = new Date();
+  const docs = await col()
+    .find(
+      activeShareFilter({
+        senderId: new ObjectId(ownerId),
+        resourceId: new ObjectId(resourceId),
+        resourceType,
+        status: ShareStatus.Active,
+      }),
+    )
+    .toArray();
+  for (const doc of docs) {
+    const recipients = (doc.recipients || []).map((r: any) => ({
+      ...r,
+      status: ShareRecipientStatus.Revoked,
+      revokedAt: r.revokedAt || now,
+    }));
+    await col().updateOne(
+      { _id: doc._id },
+      {
+        $set: {
+          recipients,
+          status: ShareStatus.Revoked,
+          revokedAt: now,
+          activeRecipientCount: 0,
+          updatedAt: now,
+          updatedBy: new ObjectId(ownerId),
+        },
+      },
+    );
+  }
 };
 
 /** Look up the newest owned vault item by title (legacy /send without resourceId). */
@@ -603,6 +651,88 @@ export const createShares = async (params: {
       }
       itemName = String((item as { title?: string }).title || 'Vault item');
     }
+
+    // Merge into an existing active share for the same resource, or reject pure duplicates.
+    const existingShare = await col().findOne(
+      activeShareFilter({
+        senderId: new ObjectId(params.senderId),
+        resourceId: new ObjectId(resourceId),
+        resourceType,
+        status: ShareStatus.Active,
+      }),
+    );
+    const existingLive =
+      existingShare &&
+      !(
+        existingShare.expiresAt &&
+        new Date(existingShare.expiresAt).getTime() <= Date.now()
+      )
+        ? existingShare
+        : null;
+
+    if (existingLive) {
+      const existingRecipients = Array.isArray(existingLive.recipients)
+        ? [...existingLive.recipients]
+        : [];
+      const activeEmails = new Set(
+        existingRecipients
+          .filter(
+            (r: any) =>
+              r.status === ShareRecipientStatus.Pending ||
+              r.status === ShareRecipientStatus.Active,
+          )
+          .map((r: any) => String(r.email || '').toLowerCase()),
+      );
+      const freshEmails = emails.filter((e) => !activeEmails.has(e));
+      if (freshEmails.length === 0) {
+        return {
+          ok: false as const,
+          error: {
+            code: 'ALREADY_SHARED',
+            message:
+              'Already shared with this person. Revoke access first to share again.',
+          },
+        };
+      }
+      const appended = await buildRecipients(freshEmails);
+      const nowMerge = new Date();
+      const mergedRecipients = [...existingRecipients, ...appended];
+      await col().updateOne(
+        { _id: existingLive._id },
+        {
+          $set: {
+            recipients: mergedRecipients,
+            recipientCount: mergedRecipients.length,
+            activeRecipientCount: countActiveRecipients(mergedRecipients),
+            permission,
+            expiresAt,
+            itemName,
+            updatedAt: nowMerge,
+            updatedBy: new ObjectId(params.senderId),
+          },
+        },
+      );
+      const updated = await col().findOne({ _id: existingLive._id });
+      const openInAppUrl = `${shareWebBase()}/shared`;
+      await Promise.all(
+        appended.map((recipient) => {
+          const token =
+            typeof recipient.accessToken === 'string' ? recipient.accessToken : undefined;
+          const webLink = token ? accessUrlForToken(token) : undefined;
+          return sendShareInviteEmail(
+            String(recipient.email),
+            String(existingLive.senderName || params.senderName || senderEmail),
+            itemName,
+            permissionLabel(permission),
+            webLink,
+            recipient.isNovaSafeUser ? openInAppUrl : undefined,
+          );
+        }),
+      );
+      created.push(toShareSummary(updated));
+      continue;
+    }
+
     const recipientsCopy = recipients.map((r) => {
       const isNovaSafeUser = Boolean(r.isNovaSafeUser);
       const { accessToken: _drop, ...rest } = r;

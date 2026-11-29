@@ -233,6 +233,15 @@ export const deleteDocument = async (userId: string, documentId: string): Promis
     throw new StorageError('Document not found.', 404, StorageErrorCodes.DOCUMENT_NOT_FOUND);
   }
 
+  try {
+    const { revokeSharesForDeletedResource } = await import(
+      '../../sharing/services/sharing.service'
+    );
+    await revokeSharesForDeletedResource(userId, documentId, 'document');
+  } catch {
+    // Best-effort share revoke — document soft-delete already succeeded.
+  }
+
   if (doc.storageKey) {
     await safeStorageDeleteBestEffort(doc.storageKey, {
       userId,

@@ -375,6 +375,14 @@ export const deleteCard = async (
     { _id: new ObjectId(id), ...userFilter(userId) },
     { $set: { deleted: true, deleted_at: now, deletedAt: now, updatedAt: now } },
   );
+  try {
+    const { revokeSharesForDeletedResource } = await import(
+      '../../sharing/services/sharing.service'
+    );
+    await revokeSharesForDeletedResource(userId, id, 'card');
+  } catch {
+    // Best-effort share revoke — card soft-delete already succeeded.
+  }
   return { ok: true };
 };
 
