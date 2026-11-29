@@ -1,5 +1,11 @@
 # Changelog
 
+## v1.1.48
+
+### Changed
+
+Harden document download flow and add deep NAS diagnostics
+
 ## v1.1.47
 
 ### Changed
