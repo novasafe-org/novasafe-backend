@@ -78,3 +78,37 @@ export const buildItemAttachmentRelativePath = (
   const item = sanitizePathSegment(itemId);
   return `${NAS_ROOT}/${user}/${NAS_ITEM_ATTACHMENTS_DIR}/${item}/${stampedName(filename)}`;
 };
+
+/** Absolute directory under documents: `novasafe/<userId>/documents[/<folderPath>]`. */
+export const buildDocumentsDirectoryPath = (
+  userId: string,
+  folderRelativePath?: string | null,
+): string => {
+  const user = sanitizePathSegment(userId);
+  const folder = sanitizeDocumentsRelativePath(folderRelativePath);
+  const base = `${NAS_ROOT}/${user}/${NAS_DOCUMENTS_DIR}`;
+  return folder ? `${base}/${folder}` : base;
+};
+
+/**
+ * Split a documents-folder `relativePath` into NAS-Control CreateFolder args:
+ * `POST /files/folders` with `{ parent_path, name }`.
+ */
+export const buildDocumentFolderCreateArgs = (
+  userId: string,
+  folderRelativePath: string,
+): { parentPath: string; name: string } => {
+  const folder = sanitizeDocumentsRelativePath(folderRelativePath);
+  if (!folder) {
+    throw new Error('folderRelativePath is required to create a documents folder');
+  }
+  const parts = folder.split('/');
+  const name = parts[parts.length - 1]!;
+  const parentSegments = parts.slice(0, -1);
+  const user = sanitizePathSegment(userId);
+  const documentsRoot = `${NAS_ROOT}/${user}/${NAS_DOCUMENTS_DIR}`;
+  const parentPath = parentSegments.length
+    ? `${documentsRoot}/${parentSegments.join('/')}`
+    : documentsRoot;
+  return { parentPath, name };
+};

@@ -1,10 +1,17 @@
 import type {
   StorageDriver,
+  StorageEnsureFolderInput,
+  StorageEnsureFolderResult,
   StorageUploadInput,
   StorageUploadResult,
 } from '../storage/storage.types';
 import { StorageError, StorageErrorCodes } from '../storage/storage.errors';
-import { nasDeleteFile, nasDownloadFile, nasUploadFile } from './nas.client';
+import {
+  nasCreateFolder,
+  nasDeleteFile,
+  nasDownloadFile,
+  nasUploadFile,
+} from './nas.client';
 
 /**
  * NAS-Control implementation of the generic StorageDriver.
@@ -40,5 +47,18 @@ export const createNasStorageDriver = (): StorageDriver => ({
 
   async delete(storageKey: string): Promise<void> {
     await nasDeleteFile(storageKey);
+  },
+
+  async ensureFolder(input: StorageEnsureFolderInput): Promise<StorageEnsureFolderResult> {
+    try {
+      return await nasCreateFolder(input);
+    } catch (err) {
+      // Idempotent: directory already on disk is fine.
+      if (err instanceof StorageError && err.statusCode === 409) {
+        const path = `${input.parentPath.replace(/\/+$/, '')}/${input.name}`;
+        return { name: input.name, path };
+      }
+      throw err;
+    }
   },
 });

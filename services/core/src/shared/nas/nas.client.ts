@@ -282,3 +282,25 @@ export const nasDeleteFile = async (fileId: string): Promise<void> => {
     path: `/files/${id}`,
   });
 };
+
+/**
+ * Create a directory via NAS-Control `POST /files/folders`.
+ * Body: `{ parent_path, name }` — MkdirAll under STORAGE_PATH.
+ */
+export const nasCreateFolder = async (input: {
+  parentPath: string;
+  name: string;
+}): Promise<{ name: string; path: string }> => {
+  const { data } = await nasRequest<{ name?: string; path?: string }>({
+    method: 'POST',
+    path: '/files/folders',
+    json: {
+      parent_path: input.parentPath,
+      name: input.name,
+    },
+  });
+  return {
+    name: String(data?.name || input.name),
+    path: String(data?.path || `${input.parentPath}/${input.name}`),
+  };
+};

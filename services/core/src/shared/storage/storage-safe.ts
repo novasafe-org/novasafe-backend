@@ -2,7 +2,12 @@ import { logger } from '../logger';
 import { AppError } from '../errors';
 import { getStorage } from './storage.factory';
 import { StorageError, StorageErrorCodes } from './storage.errors';
-import type { StorageUploadInput, StorageUploadResult } from './storage.types';
+import type {
+  StorageEnsureFolderInput,
+  StorageEnsureFolderResult,
+  StorageUploadInput,
+  StorageUploadResult,
+} from './storage.types';
 
 const isMissingObject = (err: unknown): boolean => {
   if (!(err instanceof AppError)) return false;
@@ -69,5 +74,16 @@ export const safeStorageDeleteBestEffort = async (
       detail,
     });
     return false;
+  }
+};
+
+/** Create a directory on object storage (NAS MkdirAll). Throws mapped StorageError. */
+export const safeStorageEnsureFolder = async (
+  input: StorageEnsureFolderInput,
+): Promise<StorageEnsureFolderResult> => {
+  try {
+    return await getStorage().ensureFolder(input);
+  } catch (err) {
+    throw toStorageError(err, 'Could not create the folder on storage. Please try again.');
   }
 };

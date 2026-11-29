@@ -2,6 +2,8 @@ export type {
   StorageDriver,
   StorageUploadInput,
   StorageUploadResult,
+  StorageEnsureFolderInput,
+  StorageEnsureFolderResult,
 } from './storage.types';
 export {
   StorageError,
@@ -13,6 +15,7 @@ export {
   safeStorageUpload,
   safeStorageDownload,
   safeStorageDeleteBestEffort,
+  safeStorageEnsureFolder,
   toStorageError,
 } from './storage-safe';
 export {
@@ -31,4 +34,6 @@ export {
   sanitizeDocumentsRelativePath,
   buildDocumentRelativePath,
   buildItemAttachmentRelativePath,
+  buildDocumentsDirectoryPath,
+  buildDocumentFolderCreateArgs,
 } from './nas-paths';
