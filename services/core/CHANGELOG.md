@@ -1,5 +1,11 @@
 # Changelog
 
+## v1.1.45
+
+### Changed
+
+Fix document folder uploads + shared card/document access
+
 ## v1.1.44
 
 ### Changed
