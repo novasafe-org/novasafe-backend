@@ -14,6 +14,7 @@ export {
   nasUploadFile,
   nasDownloadFile,
   nasDeleteFile,
+  nasCreateFolder,
   type NasFileMeta,
   type NasRequestInit,
 } from './nas.client';

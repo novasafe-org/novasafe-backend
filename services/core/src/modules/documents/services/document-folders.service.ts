@@ -1,7 +1,13 @@
 import { ObjectId } from '../../../database/object-id';
 import { COLLECTIONS } from '../../../database/collections';
 import { getNativeMongo } from '../../../database/adapters/native-mongo.adapter';
-import { StorageError, StorageErrorCodes, sanitizePathSegment } from '../../../shared/storage';
+import {
+  StorageError,
+  StorageErrorCodes,
+  buildDocumentFolderCreateArgs,
+  safeStorageEnsureFolder,
+  sanitizePathSegment,
+} from '../../../shared/storage';
 
 const db = getNativeMongo();
 
@@ -196,6 +202,21 @@ export const createDocumentFolder = async (
       ok: false,
       message: 'A folder with this name already exists here',
       status: 409,
+    };
+  }
+
+  // Materialize the directory on NAS immediately (MkdirAll under documents/).
+  try {
+    const nasArgs = buildDocumentFolderCreateArgs(userId, relativePath);
+    await safeStorageEnsureFolder(nasArgs);
+  } catch (err) {
+    if (err instanceof StorageError) {
+      return { ok: false, message: err.message, status: err.statusCode };
+    }
+    return {
+      ok: false,
+      message: 'Could not create the folder on storage. Please try again.',
+      status: 502,
     };
   }
 
