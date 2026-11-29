@@ -1,5 +1,11 @@
 # Changelog
 
+## v1.1.47
+
+### Changed
+
+Fix document download 500 path and harden NAS proxy response handling
+
 ## v1.1.46
 
 ### Changed
