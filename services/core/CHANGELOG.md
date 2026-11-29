@@ -1,5 +1,11 @@
 # Changelog
 
+## v1.1.49
+
+### Changed
+
+Expose NAS base URL and access token in documents list response
+
 ## v1.1.48
 
 ### Changed
