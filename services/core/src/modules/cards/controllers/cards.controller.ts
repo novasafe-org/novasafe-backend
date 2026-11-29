@@ -1,5 +1,11 @@
 import type { Request, Response } from 'express';
 import { ObjectId } from '../../../database/object-id';
+import { ShareResourceType } from '../../../database/schemas/sharing';
+import {
+  ACCESS_REVOKED_ERROR,
+  findShareAccessForResource,
+  hasRevokedShareAccessForResource,
+} from '../../sharing/services/sharing.service';
 import {
   createCard,
   createCardFolder,
@@ -38,12 +44,45 @@ export const getCardHandler = async (req: Request, res: Response): Promise<void>
     res.status(400).json({ success: false, message: 'Invalid card id' });
     return;
   }
-  const card = await getCardById(userId, req.params.id);
+  let card = await getCardById(userId, req.params.id);
+  let sharedPermission: string | undefined;
+  if (!card) {
+    const access = await findShareAccessForResource(
+      userId,
+      req.user?.email || '',
+      req.params.id,
+      'view',
+      ShareResourceType.Card,
+    );
+    if (access?.ownerUserId) {
+      card = await getCardById(access.ownerUserId, req.params.id);
+      sharedPermission = access.permissionLabel;
+    } else if (
+      await hasRevokedShareAccessForResource(
+        userId,
+        req.user?.email || '',
+        req.params.id,
+        ShareResourceType.Card,
+      )
+    ) {
+      res.status(403).json({
+        success: false,
+        code: ACCESS_REVOKED_ERROR.code,
+        message: ACCESS_REVOKED_ERROR.message,
+      });
+      return;
+    }
+  }
   if (!card) {
     res.status(404).json({ success: false, message: 'Card not found' });
     return;
   }
-  res.status(200).json({ success: true, source: sendSource(req), data: card });
+  res.status(200).json({
+    success: true,
+    source: sendSource(req),
+    ...(sharedPermission ? { sharedPermission, shared: true } : {}),
+    data: card,
+  });
 };
 
 export const createCardHandler = async (req: Request, res: Response): Promise<void> => {
