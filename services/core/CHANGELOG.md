@@ -1,5 +1,11 @@
 # Changelog
 
+## v1.1.46
+
+### Changed
+
+Harden share corner cases and delete cleanup
+
 ## v1.1.45
 
 ### Changed
