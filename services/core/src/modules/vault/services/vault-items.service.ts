@@ -814,6 +814,14 @@ export const deleteItemById = async (userId: string, id: string) => {
     } catch {
       // Best-effort NAS/metadata cleanup — item soft-delete already succeeded.
     }
+    try {
+      const { revokeSharesForDeletedResource } = await import(
+        '../../sharing/services/sharing.service'
+      );
+      await revokeSharesForDeletedResource(userId, id, 'vault_item');
+    } catch {
+      // Best-effort share revoke — item soft-delete already succeeded.
+    }
     await bumpVaultDataRevision(userId);
   }
   return result.matchedCount > 0;
