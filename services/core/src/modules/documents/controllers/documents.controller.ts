@@ -97,7 +97,14 @@ export const getDocuments = async (req: Request, res: Response): Promise<void> =
   }
   try {
     const folderId = typeof req.query.folderId === 'string' ? req.query.folderId : undefined;
-    const data = await listDocuments(userId, { folderId });
+    const onlyUnfiled =
+      req.query.onlyUnfiled === '1' ||
+      req.query.onlyUnfiled === 'true' ||
+      req.query.onlyUnfiled === 'yes';
+    const data = await listDocuments(userId, {
+      folderId,
+      onlyUnfiled: !folderId && onlyUnfiled ? true : undefined,
+    });
     res.status(200).json({ success: true, source: sendSource(req), data });
   } catch (err) {
     if (sendAppError(res, err)) return;

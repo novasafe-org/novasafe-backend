@@ -28,6 +28,7 @@ export {
   NAS_ITEM_ATTACHMENTS_DIR,
   sanitizePathSegment,
   sanitizeFilename,
+  sanitizeDocumentsRelativePath,
   buildDocumentRelativePath,
   buildItemAttachmentRelativePath,
 } from './nas-paths';

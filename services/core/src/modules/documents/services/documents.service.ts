@@ -16,6 +16,7 @@ import {
   hasDocumentMetadataChanges,
   prepareDocumentMetadataUpdate,
 } from './documents-update.helpers';
+import { assertDocumentFolderOwned } from './document-folders.service';
 
 const db = getNativeMongo();
 
@@ -55,7 +56,7 @@ export const toDocumentResponse = (doc: Record<string, unknown>): DocumentRespon
 
 export const listDocuments = async (
   userId: string,
-  opts?: { folderId?: string; limit?: number },
+  opts?: { folderId?: string; onlyUnfiled?: boolean; limit?: number },
 ): Promise<DocumentResponse[]> => {
   const extra: Record<string, unknown> = {};
   if (opts?.folderId) {
@@ -63,7 +64,11 @@ export const listDocuments = async (
       throw new StorageError('Invalid folder id', 400, StorageErrorCodes.DOCUMENT_INVALID_ID);
     }
     extra.folderId = new ObjectId(opts.folderId);
+  } else if (opts?.onlyUnfiled) {
+    // Documents at the user's documents root (no folder).
+    extra.folderId = null;
   }
+  // Omit folderId and onlyUnfiled → all documents (legacy list behavior).
   const limit = Math.min(Math.max(opts?.limit ?? 100, 1), 200);
   const rows = await db.findMany(COLLECTIONS.documents, activeFilter(userId, extra), {
     sort: { updatedAt: -1 },
@@ -104,17 +109,15 @@ export const uploadDocument = async (
     kind: 'document',
   });
 
-  let folderId: ObjectId | null = null;
-  if (input.folderId) {
-    if (!ObjectId.isValid(input.folderId)) {
-      throw new StorageError('Invalid folder id', 400, StorageErrorCodes.DOCUMENT_INVALID_ID);
-    }
-    folderId = new ObjectId(input.folderId);
+  const folderCheck = await assertDocumentFolderOwned(userId, input.folderId);
+  if (folderCheck.ok === false) {
+    throw new StorageError(folderCheck.message, 404, StorageErrorCodes.DOCUMENT_INVALID_ID);
   }
+  const folderId = folderCheck.folderId;
 
   const safeName = sanitizeFilename(input.filename);
-  // New layout: novasafe/<userId>/documents/<timestamp>-<filename>
-  const relativePath = buildDocumentRelativePath(userId, safeName);
+  // novasafe/<userId>/documents/[folderPath/]<timestamp>-<filename>
+  const relativePath = buildDocumentRelativePath(userId, safeName, folderCheck.relativePath);
   const checksum = crypto.createHash('sha256').update(input.buffer).digest('hex');
 
   const stored = await safeStorageUpload({
@@ -152,6 +155,13 @@ export const updateDocument = async (
   documentId: string,
   patch: { title?: string; folderId?: string | null },
 ): Promise<DocumentResponse> => {
+  if (patch.folderId !== undefined && patch.folderId !== null && patch.folderId !== '') {
+    const folderCheck = await assertDocumentFolderOwned(userId, patch.folderId);
+    if (folderCheck.ok === false) {
+      throw new StorageError(folderCheck.message, 404, StorageErrorCodes.DOCUMENT_INVALID_ID);
+    }
+  }
+
   const { $set: fields } = prepareDocumentMetadataUpdate(documentId, patch);
 
   const existing = await db.findOne(
