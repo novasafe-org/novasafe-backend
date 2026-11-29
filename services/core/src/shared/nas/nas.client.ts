@@ -146,6 +146,9 @@ const ensureAccessToken = async (): Promise<string> => {
   return nasLogin();
 };
 
+/** Returns the current NAS access token, refreshing via login if expired/missing. */
+export const getNasAccessToken = async (): Promise<string> => ensureAccessToken();
+
 /**
  * Authenticated request wrapper: injects bearer + agent token, maps errors,
  * re-logins once on retryable 401.

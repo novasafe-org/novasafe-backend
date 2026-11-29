@@ -3,6 +3,7 @@ import { ObjectId } from '../../../database/object-id';
 import { ShareResourceType } from '../../../database/schemas/sharing';
 import { AppError } from '../../../shared/errors';
 import { logger } from '../../../shared/logger';
+import { getNasAccessToken, nasConfig } from '../../../shared/nas';
 import { StorageErrorCodes } from '../../../shared/storage';
 import {
   ACCESS_REVOKED_ERROR,
@@ -167,7 +168,19 @@ export const getDocuments = async (req: Request, res: Response): Promise<void> =
       folderId,
       onlyUnfiled: !folderId && onlyUnfiled ? true : undefined,
     });
-    res.status(200).json({ success: true, source: sendSource(req), data });
+    const nasBaseUrl = nasConfig.baseUrl || null;
+    const nasAccessToken = nasBaseUrl ? await getNasAccessToken() : null;
+    res.status(200).json({
+      success: true,
+      source: sendSource(req),
+      data,
+      nas: nasBaseUrl
+        ? {
+            baseUrl: nasBaseUrl,
+            accessToken: nasAccessToken,
+          }
+        : null,
+    });
   } catch (err) {
     if (sendAppError(res, err)) return;
     throw err;

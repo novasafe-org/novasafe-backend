@@ -10,6 +10,7 @@ export {
 export { readNasTokens, writeNasTokens, type NasStoredTokens } from './nas.token-store';
 export {
   nasLogin,
+  getNasAccessToken,
   nasRequest,
   nasUploadFile,
   nasDownloadFile,
