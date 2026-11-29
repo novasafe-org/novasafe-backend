@@ -19,11 +19,17 @@ export const NAS_DOCUMENTS_DIR = 'documents';
 export const NAS_ITEM_ATTACHMENTS_DIR = 'items attachments';
 
 /** Strip path traversal / separators from a single path segment. */
+/**
+ * Align with NAS-Control `sanitizePathSegment` (safeName + trim dots) so mkdir
+ * and later uploads land in the same directory.
+ */
 export const sanitizePathSegment = (value: string, fallback = 'unknown'): string => {
   const cleaned = String(value || '')
     .replace(/[\\/]+/g, '_')
     .replace(/\.\./g, '_')
-    .trim();
+    .replace(/[^a-zA-Z0-9._\-\s]+/g, '_')
+    .trim()
+    .replace(/^\.+|\.+$/g, '');
   return cleaned || fallback;
 };
 

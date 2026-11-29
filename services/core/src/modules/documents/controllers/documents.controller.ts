@@ -1,7 +1,13 @@
 import type { Request, Response } from 'express';
 import { ObjectId } from '../../../database/object-id';
+import { ShareResourceType } from '../../../database/schemas/sharing';
 import { AppError } from '../../../shared/errors';
 import { StorageErrorCodes } from '../../../shared/storage';
+import {
+  ACCESS_REVOKED_ERROR,
+  findShareAccessForResource,
+  hasRevokedShareAccessForResource,
+} from '../../sharing/services/sharing.service';
 import { assertCanUploadDocument } from '../../subscriptions/services/subscription.service';
 import {
   deleteDocument,
@@ -14,6 +20,40 @@ import {
 
 const requireUserId = (req: Request): string | null => req.user?.id || null;
 const sendSource = (req: Request) => req.source || req.requestContext?.legacySource;
+
+/** Owner userId for document reads: self, or share sender when recipient has view access. */
+const resolveDocumentOwnerForView = async (
+  req: Request,
+  userId: string,
+  documentId: string,
+): Promise<
+  | { ok: true; ownerUserId: string; sharedPermission?: string }
+  | { ok: false; revoked: boolean }
+> => {
+  const owned = await getDocumentById(userId, documentId);
+  if (owned) return { ok: true, ownerUserId: userId };
+  const access = await findShareAccessForResource(
+    userId,
+    req.user?.email || '',
+    documentId,
+    'view',
+    ShareResourceType.Document,
+  );
+  if (access?.ownerUserId) {
+    return {
+      ok: true,
+      ownerUserId: access.ownerUserId,
+      sharedPermission: access.permissionLabel,
+    };
+  }
+  const revoked = await hasRevokedShareAccessForResource(
+    userId,
+    req.user?.email || '',
+    documentId,
+    ShareResourceType.Document,
+  );
+  return { ok: false, revoked };
+};
 
 const sendAppError = (res: Response, err: unknown): boolean => {
   if (err instanceof AppError) {
@@ -120,12 +160,40 @@ export const getDocument = async (req: Request, res: Response): Promise<void> =>
   }
   if (rejectInvalidDocumentId(res, req.params.id)) return;
   try {
-    const doc = await getDocumentById(userId, req.params.id);
-    if (!doc) {
-      res.status(404).json({ success: false, code: 'DOCUMENT_NOT_FOUND', message: 'Document not found.' });
+    const resolved = await resolveDocumentOwnerForView(req, userId, req.params.id);
+    if (resolved.ok === false) {
+      if (resolved.revoked) {
+        res.status(403).json({
+          success: false,
+          code: ACCESS_REVOKED_ERROR.code,
+          message: ACCESS_REVOKED_ERROR.message,
+        });
+        return;
+      }
+      res.status(404).json({
+        success: false,
+        code: 'DOCUMENT_NOT_FOUND',
+        message: 'Document not found.',
+      });
       return;
     }
-    res.status(200).json({ success: true, source: sendSource(req), data: doc });
+    const doc = await getDocumentById(resolved.ownerUserId, req.params.id);
+    if (!doc) {
+      res.status(404).json({
+        success: false,
+        code: 'DOCUMENT_NOT_FOUND',
+        message: 'Document not found.',
+      });
+      return;
+    }
+    res.status(200).json({
+      success: true,
+      source: sendSource(req),
+      ...(resolved.sharedPermission
+        ? { sharedPermission: resolved.sharedPermission, shared: true }
+        : {}),
+      data: doc,
+    });
   } catch (err) {
     if (sendAppError(res, err)) return;
     throw err;
@@ -223,7 +291,24 @@ export const downloadDocumentHandler = async (req: Request, res: Response): Prom
   }
   if (rejectInvalidDocumentId(res, req.params.id)) return;
   try {
-    const { doc, upstream } = await downloadDocument(userId, req.params.id);
+    const resolved = await resolveDocumentOwnerForView(req, userId, req.params.id);
+    if (resolved.ok === false) {
+      if (resolved.revoked) {
+        res.status(403).json({
+          success: false,
+          code: ACCESS_REVOKED_ERROR.code,
+          message: ACCESS_REVOKED_ERROR.message,
+        });
+        return;
+      }
+      res.status(404).json({
+        success: false,
+        code: 'DOCUMENT_NOT_FOUND',
+        message: 'Document not found.',
+      });
+      return;
+    }
+    const { doc, upstream } = await downloadDocument(resolved.ownerUserId, req.params.id);
     const contentType =
       upstream.headers.get('content-type') || doc.mimeType || 'application/octet-stream';
     const disposition =

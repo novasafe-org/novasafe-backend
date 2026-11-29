@@ -3,7 +3,7 @@ import { ObjectId } from '../../../database/object-id';
 import { COLLECTIONS } from '../../../database/collections';
 import { getNativeMongo } from '../../../database/adapters/native-mongo.adapter';
 import {
-  buildDocumentRelativePath,
+  buildDocumentsDirectoryPath,
   safeStorageDeleteBestEffort,
   safeStorageDownload,
   safeStorageUpload,
@@ -116,15 +116,17 @@ export const uploadDocument = async (
   const folderId = folderCheck.folderId;
 
   const safeName = sanitizeFilename(input.filename);
-  // novasafe/<userId>/documents/[folderPath/]<timestamp>-<filename>
-  const relativePath = buildDocumentRelativePath(userId, safeName, folderCheck.relativePath);
+  // NAS `path` is a directory; SaveUpload appends the filename itself.
+  // Pass documents/[folder] only — never a stamped file path.
+  const directoryPath = buildDocumentsDirectoryPath(userId, folderCheck.relativePath);
+  const stampedFilename = `${Date.now()}-${safeName}`;
   const checksum = crypto.createHash('sha256').update(input.buffer).digest('hex');
 
   const stored = await safeStorageUpload({
-    filename: safeName,
+    filename: stampedFilename,
     mimeType: input.mimeType,
     buffer: input.buffer,
-    relativePath,
+    relativePath: directoryPath,
   });
 
   const now = new Date();

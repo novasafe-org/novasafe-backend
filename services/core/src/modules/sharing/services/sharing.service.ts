@@ -165,6 +165,23 @@ export const ACCESS_REVOKED_ERROR = {
   message: 'This share has been revoked and is no longer accessible',
 } as const;
 
+const parseResourceType = (raw: unknown): ShareResourceType => {
+  const v = String(raw || ShareResourceType.VaultItem).toLowerCase().trim();
+  if (v === ShareResourceType.Card || v === 'card' || v === 'cards') {
+    return ShareResourceType.Card;
+  }
+  if (
+    v === ShareResourceType.Document ||
+    v === 'document' ||
+    v === 'documents' ||
+    v === 'file' ||
+    v === 'files'
+  ) {
+    return ShareResourceType.Document;
+  }
+  return ShareResourceType.VaultItem;
+};
+
 const isDeniedRecipientStatus = (status: unknown) => {
   const s = String(status || '').trim().toLowerCase();
   return (
@@ -179,18 +196,37 @@ const isDeniedRecipientStatus = (status: unknown) => {
  * Returns owner userId so vault can load/update the underlying item.
  * Never grants access when the share or recipient is revoked/suspended.
  */
-export const findShareAccessForItem = async (
+export type ShareAccessResult = {
+  shareId: string;
+  ownerUserId: string;
+  permission: string;
+  permissionLabel: string;
+  recipientStatus: string;
+  resourceType: ShareResourceType | string;
+};
+
+/**
+ * Recipient access lookup for any shareable resource.
+ * Pass [resourceType] when known so vault/card/document ids cannot collide.
+ */
+export const findShareAccessForResource = async (
   userId: string,
   userEmail: string,
   resourceId: string,
   mode: 'view' | 'edit' = 'view',
-) => {
+  resourceType?: ShareResourceType | string | null,
+): Promise<ShareAccessResult | null> => {
   if (!ObjectId.isValid(resourceId) || !ObjectId.isValid(userId)) return null;
   const email = userEmail.toLowerCase().trim();
+  const typeFilter =
+    resourceType != null && String(resourceType).trim() !== ''
+      ? { resourceType: parseResourceType(resourceType) }
+      : {};
   const docs = await col()
     .find(
       activeShareFilter({
         resourceId: new ObjectId(resourceId),
+        ...typeFilter,
         status: ShareStatus.Active,
         recipients: {
           $elemMatch: {
@@ -223,26 +259,41 @@ export const findShareAccessForItem = async (
       permission: doc.permission as string,
       permissionLabel: permissionLabel(doc.permission),
       recipientStatus: String(mine.status || ''),
+      resourceType: doc.resourceType || ShareResourceType.VaultItem,
     };
   }
   return null;
 };
 
+/** @deprecated Prefer findShareAccessForResource — kept for vault call sites. */
+export const findShareAccessForItem = async (
+  userId: string,
+  userEmail: string,
+  resourceId: string,
+  mode: 'view' | 'edit' = 'view',
+) => findShareAccessForResource(userId, userEmail, resourceId, mode, ShareResourceType.VaultItem);
+
 /**
  * True when this user was a recipient of the item but access is revoked/suspended
  * (so vault can return ACCESS_REVOKED instead of a generic 404).
  */
-export const hasRevokedShareAccessForItem = async (
+export const hasRevokedShareAccessForResource = async (
   userId: string,
   userEmail: string,
   resourceId: string,
+  resourceType?: ShareResourceType | string | null,
 ): Promise<boolean> => {
   if (!ObjectId.isValid(resourceId) || !ObjectId.isValid(userId)) return false;
   const email = userEmail.toLowerCase().trim();
+  const typeFilter =
+    resourceType != null && String(resourceType).trim() !== ''
+      ? { resourceType: parseResourceType(resourceType) }
+      : {};
   const docs = await col()
     .find(
       activeShareFilter({
         resourceId: new ObjectId(resourceId),
+        ...typeFilter,
         recipients: {
           $elemMatch: {
             $or: [{ userId: new ObjectId(userId) }, { email }],
@@ -262,6 +313,14 @@ export const hasRevokedShareAccessForItem = async (
   }
   return false;
 };
+
+/** @deprecated Prefer hasRevokedShareAccessForResource. */
+export const hasRevokedShareAccessForItem = async (
+  userId: string,
+  userEmail: string,
+  resourceId: string,
+): Promise<boolean> =>
+  hasRevokedShareAccessForResource(userId, userEmail, resourceId, ShareResourceType.VaultItem);
 
 /**
  * Recipient-side gate for shareId routes (touch / open).
@@ -409,23 +468,6 @@ const loadOwnedDocument = async (userId: string, resourceId: string) => {
     ...userFilter(userId),
     deleted: { $ne: true },
   });
-};
-
-const parseResourceType = (raw: unknown): ShareResourceType => {
-  const v = String(raw || ShareResourceType.VaultItem).toLowerCase().trim();
-  if (v === ShareResourceType.Card || v === 'card' || v === 'cards') {
-    return ShareResourceType.Card;
-  }
-  if (
-    v === ShareResourceType.Document ||
-    v === 'document' ||
-    v === 'documents' ||
-    v === 'file' ||
-    v === 'files'
-  ) {
-    return ShareResourceType.Document;
-  }
-  return ShareResourceType.VaultItem;
 };
 
 const buildRecipients = async (emails: string[]) => {
