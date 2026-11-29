@@ -22,6 +22,8 @@ export const COLLECTIONS = {
   notes: 'notes',
   /** Vault documents module (NAS under userId/documents). */
   documents: 'documents',
+  /** Nested folders under userId/documents (separate from vault/card folders). */
+  documentFolders: 'documentFolders',
   /**
    * Payment / membership cards (storage only — no transactions or payments).
    * Sensitive fields AES-GCM encrypted; last4 + type plaintext for lists.

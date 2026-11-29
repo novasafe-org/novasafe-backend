@@ -5,7 +5,8 @@
  * novasafe/
  *   <userId>/
  *     documents/
- *       <timestamp>-<filename>
+ *       [<folderSeg>/...]
+ *         <timestamp>-<filename>
  *     items attachments/
  *       <itemId>/
  *         <timestamp>-<filename>
@@ -36,10 +37,35 @@ export const sanitizeFilename = (filename: string): string => {
 const stampedName = (filename: string): string =>
   `${Date.now()}-${sanitizeFilename(filename)}`;
 
-/** `novasafe/<userId>/documents/<timestamp>-<filename>` */
-export const buildDocumentRelativePath = (userId: string, filename: string): string => {
+/**
+ * Sanitize a folder-relative path under `documents/` (slash-joined segments).
+ * Empty / null → '' (documents root).
+ */
+export const sanitizeDocumentsRelativePath = (relativePath?: string | null): string => {
+  const raw = String(relativePath || '').trim();
+  if (!raw) return '';
+  return raw
+    .split(/[\\/]+/)
+    .map((seg) => sanitizePathSegment(seg, ''))
+    .filter(Boolean)
+    .join('/');
+};
+
+/**
+ * `novasafe/<userId>/documents/[<folderPath>/]<timestamp>-<filename>`
+ * Omit folderRelativePath (or pass '') for documents root.
+ */
+export const buildDocumentRelativePath = (
+  userId: string,
+  filename: string,
+  folderRelativePath?: string | null,
+): string => {
   const user = sanitizePathSegment(userId);
-  return `${NAS_ROOT}/${user}/${NAS_DOCUMENTS_DIR}/${stampedName(filename)}`;
+  const folder = sanitizeDocumentsRelativePath(folderRelativePath);
+  const base = `${NAS_ROOT}/${user}/${NAS_DOCUMENTS_DIR}`;
+  return folder
+    ? `${base}/${folder}/${stampedName(filename)}`
+    : `${base}/${stampedName(filename)}`;
 };
 
 /** `novasafe/<userId>/items attachments/<itemId>/<timestamp>-<filename>` */

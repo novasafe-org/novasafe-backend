@@ -55,6 +55,8 @@ import {
 import {
   DocumentSchema,
   DOCUMENT_MODEL_NAME,
+  DocumentFolderSchema,
+  DOCUMENT_FOLDER_MODEL_NAME,
 } from '../schemas/documents';
 import {
   AuthenticatorEntrySchema,
@@ -96,6 +98,11 @@ const registrations: ModelRegistration[] = [
     collection: COLLECTIONS.novaSafeMetadata,
   },
   { modelName: DOCUMENT_MODEL_NAME, schema: DocumentSchema, collection: COLLECTIONS.documents },
+  {
+    modelName: DOCUMENT_FOLDER_MODEL_NAME,
+    schema: DocumentFolderSchema,
+    collection: COLLECTIONS.documentFolders,
+  },
   {
     modelName: AUTHENTICATOR_ENTRY_MODEL_NAME,
     schema: AuthenticatorEntrySchema,
