@@ -1,5 +1,4 @@
 import type { Request, Response } from 'express';
-import { Readable } from 'stream';
 import { ObjectId } from '../../../database/object-id';
 import { ShareResourceType } from '../../../database/schemas/sharing';
 import { AppError } from '../../../shared/errors';
@@ -314,6 +313,11 @@ export const downloadDocumentHandler = async (req: Request, res: Response): Prom
   }
   if (rejectInvalidDocumentId(res, req.params.id)) return;
   try {
+    logger.info('Document download request received', {
+      docId: req.params.id,
+      userId,
+      source: sendSource(req),
+    });
     const resolved = await resolveDocumentOwnerForView(req, userId, req.params.id);
     if (resolved.ok === false) {
       if (resolved.revoked) {
@@ -332,10 +336,61 @@ export const downloadDocumentHandler = async (req: Request, res: Response): Prom
       return;
     }
     const { doc, upstream } = await downloadDocument(resolved.ownerUserId, req.params.id);
+    logger.info('Document metadata resolved for download', {
+      docId: req.params.id,
+      ownerUserId: resolved.ownerUserId,
+      storageKey: doc.storageKey,
+      mimeType: doc.mimeType,
+      sizeBytes: doc.sizeBytes,
+      sharedPermission: resolved.ok ? (resolved.sharedPermission || null) : null,
+    });
+    logger.info('Upstream NAS download response received', {
+      docId: req.params.id,
+      upstreamStatus: upstream.status,
+      upstreamType: upstream.headers.get('content-type'),
+      upstreamLength: upstream.headers.get('content-length'),
+      upstreamDisposition: upstream.headers.get('content-disposition'),
+      upstreamRange: upstream.headers.get('content-range'),
+    });
     const contentType =
       upstream.headers.get('content-type') || doc.mimeType || 'application/octet-stream';
     const upstreamDisposition = upstream.headers.get('content-disposition');
     const fallbackDisposition = buildSafeAttachmentDisposition(doc.title || undefined);
+    let buf: Buffer;
+    try {
+      buf = Buffer.from(await upstream.arrayBuffer());
+    } catch (readErr) {
+      logger.error('Failed to read upstream download body', {
+        docId: req.params.id,
+        storageKey: doc.storageKey,
+        err: readErr instanceof Error ? readErr.message : String(readErr),
+        stack: readErr instanceof Error ? readErr.stack : undefined,
+      });
+      throw new AppError(
+        'Document storage stream failed before completion.',
+        502,
+        StorageErrorCodes.STORAGE_UPSTREAM_ERROR,
+      );
+    }
+    if (!buf.length) {
+      logger.error('Upstream returned empty body for document download', {
+        docId: req.params.id,
+        storageKey: doc.storageKey,
+        upstreamStatus: upstream.status,
+      });
+      throw new AppError(
+        'Document storage returned an empty response body.',
+        502,
+        StorageErrorCodes.STORAGE_UPSTREAM_ERROR,
+      );
+    }
+    logger.info('Upstream download body read complete', {
+      docId: req.params.id,
+      storageKey: doc.storageKey,
+      bytesRead: buf.length,
+      expectedBytes: upstream.headers.get('content-length'),
+      pdfMagic: buf.subarray(0, 4).toString('ascii'),
+    });
 
     res.status(upstream.status === 206 ? 206 : 200);
     res.setHeader('Content-Type', contentType);
@@ -349,40 +404,16 @@ export const downloadDocumentHandler = async (req: Request, res: Response): Prom
       });
       res.setHeader('Content-Disposition', fallbackDisposition);
     }
-    const len = upstream.headers.get('content-length');
-    if (len) res.setHeader('Content-Length', len);
+    res.setHeader('Content-Length', String(buf.length));
     const range = upstream.headers.get('content-range');
     if (range) res.setHeader('Content-Range', range);
-    const upstreamBody = upstream.body;
-    if (!upstreamBody) {
-      throw new AppError(
-        'Document storage returned an empty response body.',
-        502,
-        StorageErrorCodes.STORAGE_UPSTREAM_ERROR,
-      );
-    }
-    const nodeStream = Readable.fromWeb(upstreamBody as unknown as globalThis.ReadableStream<Uint8Array>);
-    nodeStream.on('error', (streamErr) => {
-      logger.error('Document download stream failed', {
-        docId: req.params.id,
-        err: streamErr instanceof Error ? streamErr.message : String(streamErr),
-      });
-      if (!res.headersSent) {
-        res.status(502).json({
-          success: false,
-          code: StorageErrorCodes.STORAGE_UPSTREAM_ERROR,
-          message: 'Document download failed while streaming from storage.',
-        });
-      } else {
-        res.destroy(streamErr instanceof Error ? streamErr : new Error(String(streamErr)));
-      }
-    });
-    nodeStream.pipe(res);
+    res.send(buf);
   } catch (err) {
     if (sendAppError(res, err)) return;
     logger.error('Unhandled document download error', {
       docId: req.params.id,
       err: err instanceof Error ? err.message : String(err),
+      stack: err instanceof Error ? err.stack : undefined,
     });
     res.status(502).json({
       success: false,

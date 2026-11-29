@@ -1,4 +1,5 @@
 import { decodeJwt } from 'jose';
+import { logger } from '../logger';
 import { StorageError, StorageErrorCodes } from '../storage/storage.errors';
 import { assertNasConfig, nasConfig } from './nas.config';
 import {
@@ -267,11 +268,38 @@ export const nasUploadFile = async (input: {
 /** Download / stream a NAS file by id. */
 export const nasDownloadFile = async (fileId: string): Promise<Response> => {
   const id = encodeURIComponent(fileId);
-  return nasRequest({
-    method: 'GET',
-    path: `/files/download/${id}`,
-    raw: true,
+  const path = `/files/download/${id}`;
+  logger.info('NAS download request', {
+    fileId,
+    path,
+    baseUrl: nasConfig.baseUrl,
   });
+  const startedAt = Date.now();
+  try {
+    const res = await nasRequest({
+      method: 'GET',
+      path,
+      raw: true,
+    });
+    logger.info('NAS download response', {
+      fileId,
+      path,
+      status: res.status,
+      contentType: res.headers.get('content-type'),
+      contentLength: res.headers.get('content-length'),
+      elapsedMs: Date.now() - startedAt,
+    });
+    return res;
+  } catch (err) {
+    logger.error('NAS download failed', {
+      fileId,
+      path,
+      elapsedMs: Date.now() - startedAt,
+      err: err instanceof Error ? err.message : String(err),
+      stack: err instanceof Error ? err.stack : undefined,
+    });
+    throw err;
+  }
 };
 
 /** Delete a NAS file by id. */
