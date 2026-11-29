@@ -11,7 +11,9 @@ import {
 } from '../controllers/documents.controller';
 import {
   createDocumentFolderHandler,
+  deleteDocumentFolderHandler,
   listDocumentFoldersHandler,
+  renameDocumentFolderHandler,
 } from '../controllers/document-folders.controller';
 
 const upload = multer({
@@ -28,6 +30,9 @@ export const createDocumentsRoutes = (): Router => {
   // Folder routes before /:id so "folders" is not treated as a document id.
   router.get('/folders', authMiddleware, listDocumentFoldersHandler);
   router.post('/folders', authMiddleware, createDocumentFolderHandler);
+  router.patch('/folders/:id', authMiddleware, renameDocumentFolderHandler);
+  router.put('/folders/:id', authMiddleware, renameDocumentFolderHandler);
+  router.delete('/folders/:id', authMiddleware, deleteDocumentFolderHandler);
   router.post('/upload', authMiddleware, upload.single('file'), uploadDocumentHandler);
   router.get('/:id', authMiddleware, getDocument);
   router.get('/:id/download', authMiddleware, downloadDocumentHandler);

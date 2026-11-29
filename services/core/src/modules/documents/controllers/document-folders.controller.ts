@@ -1,7 +1,9 @@
 import type { Request, Response } from 'express';
 import {
   createDocumentFolder,
+  deleteDocumentFolder,
   listDocumentFolders,
+  renameDocumentFolder,
 } from '../services/document-folders.service';
 import { StorageError } from '../../../shared/storage';
 import { AppError } from '../../../shared/errors';
@@ -78,6 +80,53 @@ export const createDocumentFolderHandler = async (req: Request, res: Response): 
       return;
     }
     res.status(201).json({ success: true, source: sendSource(req), data: result.folder });
+  } catch (err) {
+    if (sendAppError(res, err)) return;
+    throw err;
+  }
+};
+
+/** PATCH /documents/folders/:id — rename folder (updates NAS path + descendants). */
+export const renameDocumentFolderHandler = async (req: Request, res: Response): Promise<void> => {
+  const userId = requireUserId(req);
+  if (!userId) {
+    res.status(401).json({ success: false, message: 'Authentication required' });
+    return;
+  }
+  try {
+    const name = typeof req.body?.name === 'string' ? req.body.name : '';
+    const result = await renameDocumentFolder(userId, req.params.id, { name });
+    if (result.ok === false) {
+      res.status(result.status || 400).json({
+        success: false,
+        message: result.message,
+      });
+      return;
+    }
+    res.status(200).json({ success: true, source: sendSource(req), data: result.folder });
+  } catch (err) {
+    if (sendAppError(res, err)) return;
+    throw err;
+  }
+};
+
+/** DELETE /documents/folders/:id — soft-delete folder tree + files + NAS directory. */
+export const deleteDocumentFolderHandler = async (req: Request, res: Response): Promise<void> => {
+  const userId = requireUserId(req);
+  if (!userId) {
+    res.status(401).json({ success: false, message: 'Authentication required' });
+    return;
+  }
+  try {
+    const result = await deleteDocumentFolder(userId, req.params.id);
+    if (result.ok === false) {
+      res.status(result.status || 400).json({
+        success: false,
+        message: result.message,
+      });
+      return;
+    }
+    res.status(200).json({ success: true, source: sendSource(req), data: { deleted: true } });
   } catch (err) {
     if (sendAppError(res, err)) return;
     throw err;

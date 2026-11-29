@@ -9,7 +9,9 @@ import { StorageError, StorageErrorCodes } from '../storage/storage.errors';
 import {
   nasCreateFolder,
   nasDeleteFile,
+  nasDeleteFolder,
   nasDownloadFile,
+  nasRenameFolder,
   nasUploadFile,
 } from './nas.client';
 
@@ -58,6 +60,20 @@ export const createNasStorageDriver = (): StorageDriver => ({
         const path = `${input.parentPath.replace(/\/+$/, '')}/${input.name}`;
         return { name: input.name, path };
       }
+      throw err;
+    }
+  },
+
+  async renameFolder(input: { path: string; newName: string }): Promise<{ path: string }> {
+    return nasRenameFolder(input);
+  },
+
+  async deleteFolder(path: string): Promise<void> {
+    try {
+      await nasDeleteFolder(path);
+    } catch (err) {
+      // Missing folder is fine (already gone).
+      if (err instanceof StorageError && err.statusCode === 404) return;
       throw err;
     }
   },

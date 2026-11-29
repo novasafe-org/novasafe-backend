@@ -43,6 +43,14 @@ export class NativeMongoAdapter {
   ) {
     return this.collection(collectionName).updateOne(filter, update);
   }
+
+  async updateMany(
+    collectionName: string,
+    filter: Record<string, unknown>,
+    update: Record<string, unknown>,
+  ) {
+    return this.collection(collectionName).updateMany(filter, update);
+  }
 }
 
 let adapter: NativeMongoAdapter | null = null;

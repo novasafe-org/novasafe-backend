@@ -87,3 +87,34 @@ export const safeStorageEnsureFolder = async (
     throw toStorageError(err, 'Could not create the folder on storage. Please try again.');
   }
 };
+
+export const safeStorageRenameFolder = async (input: {
+  path: string;
+  newName: string;
+}): Promise<{ path: string }> => {
+  try {
+    return await getStorage().renameFolder(input);
+  } catch (err) {
+    throw toStorageError(err, 'Could not rename the folder on storage. Please try again.');
+  }
+};
+
+/** Best-effort directory delete on NAS. */
+export const safeStorageDeleteFolderBestEffort = async (
+  path: string,
+  context: Record<string, unknown> = {},
+): Promise<boolean> => {
+  try {
+    await getStorage().deleteFolder(path);
+    return true;
+  } catch (err) {
+    if (isMissingObject(err)) return true;
+    const detail = err instanceof Error ? err.message : String(err);
+    logger.warn('NAS folder delete failed; continuing with soft-delete', {
+      ...context,
+      path,
+      detail,
+    });
+    return false;
+  }
+};

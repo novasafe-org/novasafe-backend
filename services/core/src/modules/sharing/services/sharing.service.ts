@@ -121,6 +121,7 @@ const toShareSummary = (doc: any) => {
     id: share._id?.toString?.(),
     resourceId: share.resourceId?.toString?.(),
     itemName: share.itemName,
+    resourceType: share.resourceType || ShareResourceType.VaultItem,
     permission: share.permission,
     permissionLabel: permissionLabel(share.permission),
     status: share.status,
@@ -142,7 +143,6 @@ const toShareDetail = (doc: any) => {
   const summary = toShareSummary(doc);
   return {
     ...summary,
-    resourceType: doc.resourceType || ShareResourceType.VaultItem,
     senderId: doc.senderId?.toString?.(),
     recipients: (doc.recipients || []).map(toRecipientDto),
     revokedAt: doc.revokedAt || null,
@@ -402,10 +402,28 @@ const loadOwnedCard = async (userId: string, resourceId: string) => {
   });
 };
 
+const loadOwnedDocument = async (userId: string, resourceId: string) => {
+  if (!ObjectId.isValid(resourceId)) return null;
+  return db.findOne(COLLECTIONS.documents, {
+    _id: new ObjectId(resourceId),
+    ...userFilter(userId),
+    deleted: { $ne: true },
+  });
+};
+
 const parseResourceType = (raw: unknown): ShareResourceType => {
   const v = String(raw || ShareResourceType.VaultItem).toLowerCase().trim();
   if (v === ShareResourceType.Card || v === 'card' || v === 'cards') {
     return ShareResourceType.Card;
+  }
+  if (
+    v === ShareResourceType.Document ||
+    v === 'document' ||
+    v === 'documents' ||
+    v === 'file' ||
+    v === 'files'
+  ) {
+    return ShareResourceType.Document;
   }
   return ShareResourceType.VaultItem;
 };
@@ -520,6 +538,19 @@ export const createShares = async (params: {
         };
       }
       itemName = String((card as { name?: string }).name || 'Card');
+    } else if (resourceType === ShareResourceType.Document) {
+      const doc = await loadOwnedDocument(params.senderId, resourceId);
+      if (!doc) {
+        return {
+          ok: false as const,
+          error: { code: 'ITEM_NOT_FOUND', message: 'Document not found or not owned by you' },
+        };
+      }
+      itemName = String(
+        (doc as { title?: string; originalFilename?: string }).title ||
+          (doc as { originalFilename?: string }).originalFilename ||
+          'Document',
+      );
     } else {
       const item = await loadOwnedVaultItem(params.senderId, resourceId);
       if (!item) {
@@ -687,6 +718,7 @@ const groupSentSharesByResource = (docs: any[], revokedBucket: boolean) => {
       shareIds: shares.map((s: any) => s._id.toString()),
       resourceId: primary.resourceId?.toString?.(),
       itemName: primary.itemName,
+      resourceType: primary.resourceType || ShareResourceType.VaultItem,
       permission: primary.permission,
       permissionLabel: permissionLabel(primary.permission),
       status: revokedBucket ? ShareStatus.Revoked : primary.status,
@@ -794,6 +826,7 @@ export const listReceivedShares = async (userId: string, userEmail: string) => {
         id: doc._id.toString(),
         resourceId: doc.resourceId?.toString?.(),
         itemName: doc.itemName,
+        resourceType: doc.resourceType || ShareResourceType.VaultItem,
         permission: doc.permission,
         permissionLabel: permissionLabel(doc.permission),
         status: shareStatus,
