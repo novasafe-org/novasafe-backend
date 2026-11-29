@@ -1,5 +1,11 @@
 # Changelog
 
+## v1.1.43
+
+### Changed
+
+fix(documents): mkdir on NAS when creating a document folder
+
 ## v1.1.42
 
 ### Changed
