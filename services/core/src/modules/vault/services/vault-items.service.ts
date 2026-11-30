@@ -117,9 +117,21 @@ const readMfaSecret = (source: any): string | null | undefined => {
   return undefined;
 };
 
+const readAppPackage = (source: any): string | null | undefined => {
+  if (!source || typeof source !== 'object') return undefined;
+  // Shared Android package name / iOS bundle ID for autofill app matching.
+  if (source.appPackage !== undefined) return source.appPackage;
+  if (source.androidAppPackage !== undefined) return source.androidAppPackage;
+  if (source.iosBundleId !== undefined) return source.iosBundleId;
+  if (source.appBundleId !== undefined) return source.appBundleId;
+  return undefined;
+};
+
 const normalizeCredentialPayload = (payload: any, existing?: any) => {
   const incomingMfa = readMfaSecret(payload);
   const existingMfa = readMfaSecret(existing);
+  const incomingAppPackage = readAppPackage(payload);
+  const existingAppPackage = readAppPackage(existing);
   return {
     title: payload.title ?? existing?.title,
     username: payload.username ?? existing?.username,
@@ -134,6 +146,13 @@ const normalizeCredentialPayload = (payload: any, existing?: any) => {
         ? String(incomingMfa || '').trim() || null
         : existingMfa !== undefined
           ? String(existingMfa || '').trim() || null
+          : null,
+    // Android package / iOS bundle ID — empty string clears on update.
+    appPackage:
+      incomingAppPackage !== undefined
+        ? String(incomingAppPackage || '').trim() || null
+        : existingAppPackage !== undefined
+          ? String(existingAppPackage || '').trim() || null
           : null,
     type: payload.type ?? existing?.type ?? 'login',
     category: payload.category ?? existing?.category ?? 'login',

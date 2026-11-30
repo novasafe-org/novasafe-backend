@@ -53,6 +53,12 @@ export const toMobileItemDetail = (item: Record<string, unknown>): Record<string
       ? null
       : String(rawMfa).trim();
 
+  const rawAppPackage = item.appPackage ?? item.androidAppPackage ?? item.iosBundleId ?? item.appBundleId;
+  const appPackage =
+    rawAppPackage === undefined || rawAppPackage === null || String(rawAppPackage).trim() === ''
+      ? null
+      : String(rawAppPackage).trim();
+
   return {
     ...toMobileItemSummary(item),
     type: item.type || item.category || 'login',
@@ -64,6 +70,8 @@ export const toMobileItemDetail = (item: Record<string, unknown>): Record<string
     apiKey: item.apiKey,
     // Encrypted TOTP secret — must round-trip on create/update/get or edit reload drops 2FA.
     mfaSecret,
+    // Android package name / iOS bundle ID for autofill app matching.
+    appPackage,
     tags: (item.tags as string[]) || [],
     password_versions: item.password_versions || [],
     custom_fields: item.custom_fields || [],
