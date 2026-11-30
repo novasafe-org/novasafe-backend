@@ -1,5 +1,11 @@
 # Changelog
 
+## v1.1.50
+
+### Changed
+
+Add appPackage for autofill app linking
+
 ## v1.1.49
 
 ### Changed
