@@ -12,8 +12,8 @@ allowBuilds:
 overrides:
   core-service>bson: 6.10.4
   core-service>mongodb: 6.20.0
-  core-service>mongoose: 8.24.7
-  mongoose@8.24.0: 8.24.7
+  core-service>mongoose: 8.24.11
+  mongoose@8.24.0: 8.24.11
   jws@3.2.2: 3.2.3
   jws@4.0.0: 4.0.1
   path-to-regexp@0.1.12: 0.1.13
@@ -24,5 +24,5 @@ overrides:
   proxy-addr@2.0.7: 2.0.8
   ip-address@10.0.1: 10.3.1
   body-parser@1.20.3: 1.20.9
-  # Avoid 0.8.1 (minimumReleaseAge) and 0.7.4 (CVE-2026-54466). 0.7.5 is patched + age-safe.
-  websocket-driver: 0.7.5
+  # 0.7.5 has CRITICAL/HIGH CVEs; 0.8.2+ patches them. Prefer 0.8.2 over 0.8.3 for minimumReleaseAge.
+  websocket-driver: 0.8.2
