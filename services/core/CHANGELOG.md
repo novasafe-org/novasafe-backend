@@ -1,5 +1,11 @@
 # Changelog
 
+## v1.1.51
+
+### Changed
+
+fix(settings): CSV export/import for items, cards, documents
+
 ## v1.1.50
 
 ### Changed
