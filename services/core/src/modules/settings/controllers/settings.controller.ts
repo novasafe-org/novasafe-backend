@@ -3,8 +3,8 @@ import { Request, Response } from 'express';
 import { ObjectId } from '../../../database/object-id';
 import { COLLECTIONS } from '../../../database/collections';
 import { getNativeMongo } from '../../../database/adapters/native-mongo.adapter';
-import { decryptPayload } from '../../../shared/crypto';
-import { bumpVaultDataRevision, createItem, listItems, updateItemById } from '../../vault/services/vault-items.service';
+import { AppError } from '../../../shared/errors';
+import { bumpVaultDataRevision } from '../../vault/services/vault-items.service';
 import { assertEntitlementWithRefresh } from '../../subscriptions/services/subscription.service';
 import {
   applySyncSettingsCacheHeaders,
@@ -12,6 +12,22 @@ import {
   subscriptionSnapshot,
 } from '../utils/settings-sync-log.util';
 import { performAccountDeletion } from '../services/account-deletion.service';
+import {
+  deleteExportHistory,
+  downloadLegacyExportPayload,
+  generateVaultCsv,
+  getSampleCsv,
+  importCsvRows,
+  listExportHistory,
+  parseScope,
+  previewCsvRows,
+  recordExportAudit,
+  sha256Hex,
+} from '../services/export-import.service';
+import {
+  assertSensitiveReauth,
+  stampSensitiveReauthFromPasswordVerify,
+} from '../services/sensitive-reauth.service';
 
 const db = getNativeMongo();
 
@@ -262,6 +278,8 @@ export const verifyMasterPassword = async (req: Request, res: Response): Promise
   if (!user?.passwordHash) return void res.status(404).json({ success: false, message: 'User not found' });
   const valid = await bcrypt.compare(String(password), user.passwordHash);
   if (!valid) return void res.status(400).json({ success: false, message: 'Invalid master password' });
+  // Unlock export/import for a short window on this session.
+  await stampSensitiveReauthFromPasswordVerify(req.tokenId);
   res.status(200).json({ success: true, source: req.source, verified: true });
 };
 
@@ -395,205 +413,204 @@ export const revokeAllOtherSessions = async (req: Request, res: Response): Promi
   });
 };
 
+/**
+ * POST /mobile/settings/export
+ *
+ * Body:
+ * - format, itemCount, version, checksum, fileName — audit metadata (client-built CSV)
+ * - generate: true — server builds CSV v2 (items + cards + document metadata) after re-auth
+ * - include: ['items'|'cards'|'documents'] or { items, cards, documents }
+ * - masterPassword | confirmSensitiveAction — required for generate (and recommended always)
+ *
+ * Never stores CSV secrets in export history.
+ */
 export const createExport = async (req: Request, res: Response): Promise<void> => {
   const userObjectId = getUserObjectId(req);
   if (!userObjectId) return void res.status(401).json({ success: false, message: 'Authentication required' });
-  const now = new Date();
-  const format = String(req.body?.format || 'csv').toLowerCase() === 'csv' ? 'csv' : 'csv';
-  const items = await db.findMany(
-    COLLECTIONS.vaultItems,
-    { userId: userObjectId, deleted: { $ne: true }, deleted_at: null },
-    { sort: { updatedAt: -1 }, limit: 5000 },
-  );
-  const rows = items.map((item: any) => {
-    const decrypted = decryptPayload(item as any) || {};
-    return {
-      title: decrypted.title || item.title || '',
-      username: decrypted.username || '',
-      url: decrypted.url || '',
-      notes: decrypted.notes || '',
-      category: item.category || decrypted.type || 'login',
-      tags: Array.isArray(item.tags) ? item.tags.join('|') : '',
-      updatedAt: item.updatedAt || '',
-    };
-  });
-  const header = ['title', 'username', 'url', 'notes', 'category', 'tags', 'updatedAt'];
-  const escape = (value: unknown) => `"${String(value ?? '').replace(/"/g, '""')}"`;
-  const csv = [header.join(','), ...rows.map((r) => header.map((h) => escape((r as any)[h])).join(','))].join('\n');
 
-  const record = {
-    userId: userObjectId,
-    format,
-    status: 'completed',
-    itemCount: rows.length,
-    fileName: `novasafe-export-${now.getTime()}.csv`,
-    payload: Buffer.from(csv, 'utf-8').toString('base64'),
-    createdAt: now,
-    source: 'mobile',
-  };
-  await db.insertOne(COLLECTIONS.exportHistory, record);
-  res.status(201).json({ success: true, source: req.source, message: 'Export recorded', data: record });
+  const generate =
+    req.body?.generate === true ||
+    req.body?.generate === 'true' ||
+    req.body?.mode === 'generate';
+
+  try {
+    await assertSensitiveReauth({
+      userObjectId,
+      tokenId: req.tokenId,
+      masterPassword: req.body?.masterPassword ?? req.body?.password,
+      confirmSensitiveAction: req.body?.confirmSensitiveAction,
+    });
+
+    const scope = parseScope(req.body?.include);
+    let csv: string | undefined;
+    let counts: Record<string, number> | undefined;
+    let generatedMeta:
+      | { itemCount: number; checksum: string; scope: ReturnType<typeof parseScope> }
+      | undefined;
+
+    if (generate) {
+      const built = await generateVaultCsv(userObjectId.toString(), scope);
+      csv = built.csv;
+      counts = built.counts;
+      generatedMeta = {
+        itemCount: built.itemCount,
+        checksum: sha256Hex(built.csv),
+        scope,
+      };
+    }
+
+    const audit = await recordExportAudit(
+      userObjectId,
+      {
+        format: req.body?.format,
+        itemCount: req.body?.itemCount ?? generatedMeta?.itemCount,
+        version: req.body?.version,
+        checksum: req.body?.checksum ?? generatedMeta?.checksum,
+        fileName: req.body?.fileName,
+        include: req.body?.include,
+        source: typeof req.source === 'string' ? req.source : 'mobile',
+      },
+      generatedMeta,
+    );
+
+    res.status(201).json({
+      success: true,
+      source: req.source,
+      message: generate ? 'Export generated' : 'Export recorded',
+      data: audit,
+      ...(generate
+        ? {
+            csv,
+            counts,
+            contract: {
+              version: audit.version,
+              clientBuilt: false,
+              secretsPersisted: false,
+              note: 'CSV is returned inline once; history stores metadata only.',
+            },
+          }
+        : {
+            contract: {
+              version: audit.version,
+              clientBuilt: true,
+              secretsPersisted: false,
+              note: 'Build CSV on device after reveal; POST metadata only for audit.',
+            },
+          }),
+    });
+  } catch (err) {
+    if (err instanceof AppError) {
+      return void res.status(err.statusCode).json(err.toJSON());
+    }
+    throw err;
+  }
 };
 
 export const downloadExportById = async (req: Request, res: Response): Promise<void> => {
   const userObjectId = getUserObjectId(req);
   if (!userObjectId) return void res.status(401).json({ success: false, message: 'Authentication required' });
-  const id = req.params.id;
-  if (!ObjectId.isValid(id)) return void res.status(400).json({ success: false, message: 'Invalid export id' });
-  const record = await db.findOne(COLLECTIONS.exportHistory, { _id: new ObjectId(id), userId: userObjectId });
-  if (!record?.payload) return void res.status(404).json({ success: false, message: 'Export file not found' });
-  const buffer = Buffer.from(String(record.payload), 'base64');
-  const fileName = record.fileName || `novasafe-export-${id}.csv`;
-  res.setHeader('Content-Type', 'text/csv; charset=utf-8');
-  res.setHeader('Content-Disposition', `attachment; filename="${fileName}"`);
-  res.status(200).send(buffer);
+  try {
+    const { buffer, fileName, contentType } = await downloadLegacyExportPayload(
+      userObjectId,
+      String(req.params.id || ''),
+    );
+    res.setHeader('Content-Type', contentType);
+    res.setHeader('Content-Disposition', `attachment; filename="${fileName}"`);
+    res.status(200).send(buffer);
+  } catch (err) {
+    if (err instanceof AppError) {
+      return void res.status(err.statusCode).json(err.toJSON());
+    }
+    throw err;
+  }
 };
 
 export const getExportHistory = async (req: Request, res: Response): Promise<void> => {
   const userObjectId = getUserObjectId(req);
   if (!userObjectId) return void res.status(401).json({ success: false, message: 'Authentication required' });
-  const records = await db.findMany(
-    COLLECTIONS.exportHistory,
-    { userId: userObjectId },
-    { sort: { createdAt: -1 }, limit: 30 },
-  );
-  const mapped = records.map((r: any) => ({
-    id: r._id?.toString?.(),
-    format: r.format,
-    status: r.status,
-    itemCount: r.itemCount,
-    fileName: r.fileName,
-    createdAt: r.createdAt,
-  }));
-  res.status(200).json({ success: true, source: req.source, history: mapped });
+  const history = await listExportHistory(userObjectId);
+  res.status(200).json({ success: true, source: req.source, history });
 };
 
 export const deleteExportHistoryItem = async (req: Request, res: Response): Promise<void> => {
   const userObjectId = getUserObjectId(req);
   if (!userObjectId) return void res.status(401).json({ success: false, message: 'Authentication required' });
-  const id = String(req.params.id || '');
-  if (!ObjectId.isValid(id)) return void res.status(400).json({ success: false, message: 'Invalid export id' });
-  const result = await db.getDb().collection(COLLECTIONS.exportHistory).deleteOne({
-    _id: new ObjectId(id),
-    userId: userObjectId,
-  } as Record<string, unknown>);
-  if (!result.deletedCount) return void res.status(404).json({ success: false, message: 'Export history not found' });
-  res.status(200).json({ success: true, source: req.source, message: 'Export history deleted' });
+  try {
+    const ok = await deleteExportHistory(userObjectId, String(req.params.id || ''));
+    if (!ok) {
+      return void res.status(404).json({ success: false, message: 'Export history not found' });
+    }
+    res.status(200).json({ success: true, source: req.source, message: 'Export history deleted' });
+  } catch (err) {
+    if (err instanceof AppError) {
+      return void res.status(err.statusCode).json(err.toJSON());
+    }
+    throw err;
+  }
 };
 
-interface ImportCsvRow {
-  title?: string;
-  type?: string;
-  username?: string;
-  password?: string;
-  website?: string;
-  notes?: string;
-  category?: string;
-  favorite?: string | boolean;
-  created_at?: string;
-  updated_at?: string;
-  custom_fields_json?: string;
-}
+/** GET /mobile/settings/import/csv/sample — Pro-gated sample template. */
+export const downloadImportSampleCsv = async (req: Request, res: Response): Promise<void> => {
+  const userObjectId = getUserObjectId(req);
+  if (!userObjectId) return void res.status(401).json({ success: false, message: 'Authentication required' });
+  const sample = getSampleCsv();
+  res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+  res.setHeader('Content-Disposition', `attachment; filename="${sample.fileName}"`);
+  res.status(200).send(sample.csv);
+};
 
-const SUPPORTED_IMPORT_TYPES = new Set(['login', 'note', 'card', 'key']);
+/**
+ * POST /mobile/settings/import/csv/preview
+ * Validate + duplicate detection without writes. Requires re-auth.
+ */
+export const previewImportCsvData = async (req: Request, res: Response): Promise<void> => {
+  const userObjectId = getUserObjectId(req);
+  if (!userObjectId) return void res.status(401).json({ success: false, message: 'Authentication required' });
 
-const normalizeImportValue = (v: unknown): string => String(v ?? '').trim();
+  try {
+    await assertSensitiveReauth({
+      userObjectId,
+      tokenId: req.tokenId,
+      masterPassword: req.body?.masterPassword ?? req.body?.password,
+      confirmSensitiveAction: req.body?.confirmSensitiveAction,
+    });
+    const preview = await previewCsvRows(userObjectId.toString(), req.body?.rows);
+    res.status(200).json({ success: true, source: req.source, ...preview });
+  } catch (err) {
+    if (err instanceof AppError) {
+      return void res.status(err.statusCode).json(err.toJSON());
+    }
+    throw err;
+  }
+};
 
-const duplicateKey = (row: Pick<ImportCsvRow, 'title' | 'type' | 'username' | 'website'>): string =>
-  `${normalizeImportValue(row.title).toLowerCase()}|${normalizeImportValue(row.type || 'login').toLowerCase()}|${normalizeImportValue(row.username).toLowerCase()}|${normalizeImportValue(row.website).toLowerCase()}`;
-
+/**
+ * POST /mobile/settings/import/csv
+ * Apply rows with duplicateMode skip|replace|copy. Requires re-auth.
+ */
 export const importCsvData = async (req: Request, res: Response): Promise<void> => {
   const userObjectId = getUserObjectId(req);
   if (!userObjectId) return void res.status(401).json({ success: false, message: 'Authentication required' });
-  const duplicateMode = String(req.body?.duplicateMode || 'skip');
-  const rows = Array.isArray(req.body?.rows) ? (req.body.rows as ImportCsvRow[]) : [];
-  if (!rows.length) {
-    return void res.status(400).json({ success: false, message: 'rows are required' });
-  }
 
-  const { items } = await listItems(userObjectId.toString(), 1, 5000);
-  const existingByKey = new Map<string, any>();
-  items.forEach((item: any) => {
-    existingByKey.set(duplicateKey({
-      title: item.title,
-      type: item.type || item.category || 'login',
-      username: item.username,
-      website: item.url,
-    }), item);
-  });
-
-  let imported = 0;
-  let invalid = 0;
-  let duplicates = 0;
-  const errors: Array<{ index: number; message: string }> = [];
-
-  for (let index = 0; index < rows.length; index += 1) {
-    const row = rows[index];
-    const type = normalizeImportValue(row.type || 'login').toLowerCase();
-    const title = normalizeImportValue(row.title);
-    const password = normalizeImportValue(row.password);
-
-    if (!title || !password) {
-      invalid += 1;
-      errors.push({ index, message: 'title and password are required' });
-      continue;
-    }
-    if (!SUPPORTED_IMPORT_TYPES.has(type)) {
-      invalid += 1;
-      errors.push({ index, message: `unsupported type: ${type}` });
-      continue;
-    }
-
-    const key = duplicateKey({
-      title,
-      type,
-      username: normalizeImportValue(row.username),
-      website: normalizeImportValue(row.website),
+  try {
+    await assertSensitiveReauth({
+      userObjectId,
+      tokenId: req.tokenId,
+      masterPassword: req.body?.masterPassword ?? req.body?.password,
+      confirmSensitiveAction: req.body?.confirmSensitiveAction,
     });
-    const existing = existingByKey.get(key);
-    if (existing) {
-      duplicates += 1;
-      if (duplicateMode === 'skip') {
-        continue;
-      }
-      if (duplicateMode === 'replace') {
-        await updateItemById(userObjectId.toString(), String(existing.id || existing._id), {
-          title,
-          type,
-          category: normalizeImportValue(row.category || type),
-          username: normalizeImportValue(row.username),
-          password,
-          url: normalizeImportValue(row.website),
-          notes: normalizeImportValue(row.notes),
-        });
-        imported += 1;
-        continue;
-      }
+    const result = await importCsvRows(
+      userObjectId.toString(),
+      req.body?.rows,
+      req.body?.duplicateMode,
+    );
+    res.status(200).json({ success: true, source: req.source, ...result });
+  } catch (err) {
+    if (err instanceof AppError) {
+      return void res.status(err.statusCode).json(err.toJSON());
     }
-
-    await createItem(userObjectId.toString(), {
-      title,
-      type,
-      category: normalizeImportValue(row.category || type),
-      username: normalizeImportValue(row.username),
-      password,
-      url: normalizeImportValue(row.website),
-      notes: normalizeImportValue(row.notes),
-    });
-    imported += 1;
+    throw err;
   }
-
-  res.status(200).json({
-    success: true,
-    source: req.source,
-    summary: {
-      totalRows: rows.length,
-      imported,
-      invalid,
-      duplicates,
-    },
-    errors: errors.slice(0, 20),
-  });
 };
 
 export const getAccountDeletionSummary = async (req: Request, res: Response): Promise<void> => {

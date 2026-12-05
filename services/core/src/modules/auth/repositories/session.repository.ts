@@ -128,6 +128,15 @@ export class SessionRepository {
       { $set: { biometricFailCount: 0, lastActivity: new Date() } },
     );
   }
+
+  /** Marks the session as recently re-authenticated for sensitive vault actions. */
+  async markSensitiveAction(tokenId: string, ttlMs: number): Promise<void> {
+    const until = new Date(Date.now() + Math.max(ttlMs, 0));
+    await this.model.updateOne(
+      { tokenId, revoked: { $ne: true } },
+      { $set: { sensitiveActionUntil: until, lastActivity: new Date() } },
+    );
+  }
 }
 
 let sessionRepo: SessionRepository | null = null;

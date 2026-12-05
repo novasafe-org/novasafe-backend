@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { authAllowRevokedSessionMiddleware, authMiddleware } from '../../auth';
 import { asyncHandler } from '../../../middleware/async-handler';
+import { createRateLimiter } from '../../../middleware/rate-limit.middleware';
 import { requireEntitlement } from '../../vault/middleware/entitlement.middleware';
 import {
   changeMasterPassword,
@@ -8,6 +9,7 @@ import {
   deleteAccount,
   deleteExportHistoryItem,
   downloadExportById,
+  downloadImportSampleCsv,
   getAccountDeletionSummary,
   getExportHistory,
   getSessions,
@@ -15,6 +17,7 @@ import {
   getSyncSettings,
   getTwoFactorStatus,
   importCsvData,
+  previewImportCsvData,
   revokeAllOtherSessions,
   revokeSession,
   setLoginPassword,
@@ -36,6 +39,13 @@ import {
   verifyDeviceLoginOtp,
 } from '../controllers/devices.controller';
 
+const exportImportRateLimiter = createRateLimiter({
+  windowMs: 15 * 60 * 1000,
+  max: 30,
+  keyFn: (req) => `export-import:${req.user?.id || req.ip || 'anon'}`,
+  message: 'Too many export/import requests. Try again later.',
+});
+
 export const createSettingsRoutes = (): Router => {
   const router = Router();
 
@@ -43,7 +53,7 @@ export const createSettingsRoutes = (): Router => {
   router.get('/sync', authMiddleware, getSyncSettings);
   router.post('/sync', authMiddleware, updateSyncSettings);
   router.post('/change-master-password', authMiddleware, changeMasterPassword);
-  router.post('/verify-master-password', authMiddleware, verifyMasterPassword);
+  router.post('/verify-master-password', authMiddleware, asyncHandler(verifyMasterPassword));
   router.post('/set-login-password', authMiddleware, setLoginPassword);
   router.get('/2fa/status', authMiddleware, getTwoFactorStatus);
   router.post('/2fa/toggle', authMiddleware, updateTwoFactorStatus);
@@ -77,11 +87,39 @@ export const createSettingsRoutes = (): Router => {
   router.post('/devices/revoke-other-sessions', authMiddleware, asyncHandler(revokeOtherSessions));
   router.post('/devices/remove-other-devices', authMiddleware, asyncHandler(removeOtherDevices));
   router.delete('/devices/:id', authMiddleware, asyncHandler(removeDevice));
-  router.post('/export', authMiddleware, requireEntitlement('canUseCSVImportExport'), createExport);
-  router.get('/export/history', authMiddleware, getExportHistory);
-  router.get('/export/:id/download', authMiddleware, downloadExportById);
-  router.delete('/export/history/:id', authMiddleware, deleteExportHistoryItem);
-  router.post('/import/csv', authMiddleware, requireEntitlement('canUseCSVImportExport'), importCsvData);
+
+  // Export / import (Pro) — re-auth enforced in controllers; rate-limited.
+  router.post(
+    '/export',
+    authMiddleware,
+    requireEntitlement('canUseCSVImportExport'),
+    exportImportRateLimiter,
+    asyncHandler(createExport),
+  );
+  router.get('/export/history', authMiddleware, asyncHandler(getExportHistory));
+  router.get('/export/:id/download', authMiddleware, asyncHandler(downloadExportById));
+  router.delete('/export/history/:id', authMiddleware, asyncHandler(deleteExportHistoryItem));
+  router.get(
+    '/import/csv/sample',
+    authMiddleware,
+    requireEntitlement('canUseCSVImportExport'),
+    asyncHandler(downloadImportSampleCsv),
+  );
+  router.post(
+    '/import/csv/preview',
+    authMiddleware,
+    requireEntitlement('canUseCSVImportExport'),
+    exportImportRateLimiter,
+    asyncHandler(previewImportCsvData),
+  );
+  router.post(
+    '/import/csv',
+    authMiddleware,
+    requireEntitlement('canUseCSVImportExport'),
+    exportImportRateLimiter,
+    asyncHandler(importCsvData),
+  );
+
   router.get('/account-summary', authMiddleware, getAccountDeletionSummary);
   router.post('/delete-account', authMiddleware, deleteAccount);
 

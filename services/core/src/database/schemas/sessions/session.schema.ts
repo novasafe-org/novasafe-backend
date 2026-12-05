@@ -29,6 +29,7 @@ const sessionDefinition = {
   nextRotationAt: { type: Date, default: null },
   riskSignals: { type: [String], default: [] },
   preferredStepUp: { type: String, default: null },
+  sensitiveActionUntil: { type: Date, default: null },
 };
 
 export const SessionSchema = createBaseSchema(sessionDefinition);
