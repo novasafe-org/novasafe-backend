@@ -1,5 +1,11 @@
 # Changelog
 
+## v1.1.52
+
+### Changed
+
+fix(settings): sample CSV with two login rows
+
 ## v1.1.51
 
 ### Changed
