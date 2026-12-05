@@ -22,7 +22,14 @@ export interface IExportHistory extends IBaseEntityDocument {
   status: ExportStatus | string;
   itemCount?: number;
   fileName?: string;
-  payload?: string;
+  /** @deprecated Legacy base64 CSV — no longer written; scrubbed on new exports. */
+  payload?: string | null;
+  version?: string | null;
+  checksum?: string | null;
+  clientBuilt?: boolean;
+  includeItems?: boolean;
+  includeCards?: boolean;
+  includeDocuments?: boolean;
   source?: string;
 }
 
@@ -33,6 +40,12 @@ const exportHistoryDefinition = {
   itemCount: { type: Number, default: 0 },
   fileName: { type: String, default: null },
   payload: { type: String, default: null, select: false },
+  version: { type: String, default: null },
+  checksum: { type: String, default: null },
+  clientBuilt: { type: Boolean, default: true },
+  includeItems: { type: Boolean, default: true },
+  includeCards: { type: Boolean, default: true },
+  includeDocuments: { type: Boolean, default: true },
   ...sourceField,
 };
 

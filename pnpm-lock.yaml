@@ -7,8 +7,8 @@ settings:
 overrides:
   core-service>bson: 6.10.4
   core-service>mongodb: 6.20.0
-  core-service>mongoose: 8.24.7
-  mongoose@8.24.0: 8.24.7
+  core-service>mongoose: 8.24.11
+  mongoose@8.24.0: 8.24.11
   jws@3.2.2: 3.2.3
   jws@4.0.0: 4.0.1
   path-to-regexp@0.1.12: 0.1.13
@@ -19,7 +19,7 @@ overrides:
   proxy-addr@2.0.7: 2.0.8
   ip-address@10.0.1: 10.3.1
   body-parser@1.20.3: 1.20.9
-  websocket-driver: 0.7.5
+  websocket-driver: 0.8.2
 
 importers:
 
@@ -199,8 +199,8 @@ importers:
         specifier: 6.20.0
         version: 6.20.0(socks@2.8.7)
       mongoose:
-        specifier: 8.24.7
-        version: 8.24.7(socks@2.8.7)
+        specifier: 8.24.11
+        version: 8.24.11(socks@2.8.7)
       multer:
         specifier: ^2.5.0
         version: 2.5.0
@@ -1580,8 +1580,8 @@ packages:
       socks:
         optional: true
 
-  mongoose@8.24.7:
-    resolution: {integrity: sha512-+hrEOLpLGPgOt7S/UrcBAKZ4gvB6+5qf16jspWH5xQ8WtQu9lRTzcqy04ZNQrlIox4Pl6Nh2RzlNDPSOFw9rng==}
+  mongoose@8.24.11:
+    resolution: {integrity: sha512-/+sMN5nKCijI2QaIHikCu8z0LIAqH5ecWGC+gZDqXLNLAnqa0FG+7VOYMbS04QOdZWvAQVQXY71uvCVmtjhppA==}
     engines: {node: '>=16.20.1'}
 
   mpath@0.9.0:
@@ -2060,9 +2060,9 @@ packages:
     resolution: {integrity: sha512-VwddBukDzu71offAQR975unBIGqfKZpM+8ZX6ySk8nYhVoo5CYaZyzt3YBvYtRtO+aoGlqxPg/B87NGVZ/fu6g==}
     engines: {node: '>=12'}
 
-  websocket-driver@0.7.5:
-    resolution: {integrity: sha512-ZL2+3c7kMBdIRCMz6l8jQMHyGVxj+UL+xVk74Ombiciboca8rHa15L86B19E5oh1pL9Ii/uj54gtsIrZGMo6zA==}
-    engines: {node: '>=0.8.0'}
+  websocket-driver@0.8.2:
+    resolution: {integrity: sha512-ibgpDbtuNYeh1AAm5iJvtGDMKMFGytmQ5wT7Ti6idUI/qbuITYxkyrHVEYNpl58VBbjvlGz3eNFKStiuZGuLNg==}
+    engines: {node: '>=0.10.0'}
 
   websocket-extensions@0.3.0:
     resolution: {integrity: sha512-BPYQfFy0QTIibncavBZWTnHn1SpJzq1f+2u6qPN6SnoaTwKNV5U/PKhgddcmGdPZuPnXXw41AYi0u8BqOkbEbA==}
@@ -3057,7 +3057,7 @@ snapshots:
 
   faye-websocket@0.11.4:
     dependencies:
-      websocket-driver: 0.7.5
+      websocket-driver: 0.8.2
 
   fecha@4.2.3: {}
 
@@ -3625,7 +3625,7 @@ snapshots:
     optionalDependencies:
       socks: 2.8.7
 
-  mongoose@8.24.7(socks@2.8.7):
+  mongoose@8.24.11(socks@2.8.7):
     dependencies:
       bson: 6.10.4
       kareem: 2.6.3
@@ -4107,7 +4107,7 @@ snapshots:
 
   webidl-conversions@7.0.0: {}
 
-  websocket-driver@0.7.5:
+  websocket-driver@0.8.2:
     dependencies:
       http-parser-js: 0.5.10
       safe-buffer: 5.2.1

@@ -54,4 +54,6 @@ export interface ISession extends IBaseEntityDocument {
   nextRotationAt?: Date | null;
   riskSignals?: SessionRiskSignal[];
   preferredStepUp?: SessionStepUpMethod;
+  /** Short-lived unlock for export/import after master-password / sensitive confirm. */
+  sensitiveActionUntil?: Date | null;
 }
