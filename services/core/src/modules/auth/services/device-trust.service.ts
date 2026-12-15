@@ -429,12 +429,25 @@ export const registerTrustedDeviceForLogin = async (
   )
     .split(',')[0]
     .trim();
+  const geoCountry = String(
+    getRequestContext()?.snapshot?.flags?.geoCountry || req.headers['x-client-country'] || '',
+  )
+    .trim()
+    .toUpperCase();
+  const geoRegion = String(
+    getRequestContext()?.snapshot?.region || req.headers['x-client-region'] || '',
+  )
+    .trim()
+    .toUpperCase();
+  const locationLabel =
+    [geoRegion, geoCountry].filter(Boolean).join(', ') || (geoCountry ? geoCountry : null);
+
   const alertId = await ensurePendingLoginAlert({
     userId,
     deviceKey,
     deviceName: device.deviceName,
     platform: device.platform,
-    locationLabel: null,
+    locationLabel,
     ipAddress: ipAddress || null,
     kind: 'new_login',
   });

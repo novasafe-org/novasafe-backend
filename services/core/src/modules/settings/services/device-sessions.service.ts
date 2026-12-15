@@ -26,6 +26,22 @@ async function clearInvalidPushTokens(tokens: string[]): Promise<void> {
   }
 }
 
+/**
+ * Best-effort push to trusted devices — failures are logged and swallowed.
+ * Never put secrets, codes, tokens, or challenge ids that unlock a login in [data].
+ */
+export async function notifyTrustedDevices(
+  userId: string,
+  excludeDeviceKey: string | null | undefined,
+  payload: {
+    title: string;
+    body: string;
+    data: Record<string, string>;
+  },
+): Promise<void> {
+  return notifyDevices(userId, excludeDeviceKey, payload);
+}
+
 /** Best-effort push — failures are logged and swallowed. */
 async function notifyDevices(
   userId: string,
@@ -465,10 +481,12 @@ export async function recordDeviceLoginAlert(input: {
 
   const alertId = insert.insertedId.toString();
   const locationBit = input.locationLabel ? ` · ${input.locationLabel}` : '';
+  const ipBit = input.ipAddress ? ` · IP ${String(input.ipAddress).slice(0, 45)}` : '';
   // Push is best-effort — must not fail login / auth response paths.
+  // Never include tokens, passwords, or OTPs in the payload.
   await notifyDevices(input.userId, input.deviceKey, {
-    title: 'New device login',
-    body: `${input.deviceName || 'Unknown device'} (${input.platform || 'unknown'})${locationBit}. Was this you?`,
+    title: input.kind === 'single_device_conflict' ? 'Device login conflict' : 'New device login',
+    body: `${input.deviceName || 'Unknown device'} (${input.platform || 'unknown'})${locationBit}${ipBit}. Was this you?`,
     data: {
       type: 'new_device_login',
       kind: input.kind,
@@ -508,9 +526,10 @@ export async function ensurePendingLoginAlert(input: {
     const alertId = existing._id.toString();
     // Re-notify trusted devices (best-effort) so they see the pending login again.
     const locationBit = input.locationLabel ? ` · ${input.locationLabel}` : '';
+    const ipBit = input.ipAddress ? ` · IP ${String(input.ipAddress).slice(0, 45)}` : '';
     await notifyDevices(input.userId, input.deviceKey, {
-      title: 'New device login',
-      body: `${input.deviceName || 'Unknown device'} (${input.platform || 'unknown'})${locationBit}. Was this you?`,
+      title: input.kind === 'single_device_conflict' ? 'Device login conflict' : 'New device login',
+      body: `${input.deviceName || 'Unknown device'} (${input.platform || 'unknown'})${locationBit}${ipBit}. Was this you?`,
       data: {
         type: 'new_device_login',
         kind: input.kind,

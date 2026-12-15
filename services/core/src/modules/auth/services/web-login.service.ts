@@ -136,6 +136,32 @@ export class WebLoginService {
     );
 
     logger.info('Web QR login claimed', { challengeId, userId });
+
+    // Notify other trusted devices (not the scanner) — no secrets in payload.
+    try {
+      const { notifyTrustedDevices } = await import(
+        '../../settings/services/device-sessions.service'
+      );
+      const scannerKey = resolveDeviceKey(req);
+      const webName = String(doc.webDeviceName || 'Web browser');
+      const webPlatform = String(doc.webPlatform || 'web');
+      await notifyTrustedDevices(userId, scannerKey, {
+        title: 'Web sign-in via QR',
+        body: `${webName} (${webPlatform}) signed in with a QR code from this phone.`,
+        data: {
+          type: 'web_qr_login',
+          loginType: 'qr',
+          deviceName: webName,
+          platform: webPlatform,
+          deepLink: '/vault/settings/devices',
+        },
+      });
+    } catch (error) {
+      logger.warn('QR login push failed', {
+        error: error instanceof Error ? error.message : String(error),
+      });
+    }
+
     return {
       status: 200,
       body: { success: true, message: 'Web sign-in approved.' },
@@ -203,6 +229,37 @@ export class WebLoginService {
       ipAddress: resolveClientIp(req),
     });
 
+    // Notify trusted phones when the account exists — never include code/secret.
+    if (user?._id) {
+      try {
+        const { notifyTrustedDevices } = await import(
+          '../../settings/services/device-sessions.service'
+        );
+        const device = resolveDeviceInfo(req);
+        const locationBit = (() => {
+          const country = String(req.headers['x-client-country'] || '').trim().toUpperCase();
+          const region = String(req.headers['x-client-region'] || '').trim().toUpperCase();
+          const label = [region, country].filter(Boolean).join(', ');
+          return label ? ` · ${label}` : '';
+        })();
+        await notifyTrustedDevices(String(user._id), null, {
+          title: 'Web app-code sign-in',
+          body: `A browser (${device.deviceName || 'Web'})${locationBit} needs the code under Manage Devices. Was this you?`,
+          data: {
+            type: 'web_app_code_login',
+            loginType: 'app_code',
+            deviceName: String(device.deviceName || 'Web browser'),
+            platform: String(device.platform || 'web'),
+            deepLink: '/vault/settings/devices',
+          },
+        });
+      } catch (error) {
+        logger.warn('App-code login push failed', {
+          error: error instanceof Error ? error.message : String(error),
+        });
+      }
+    }
+
     // Anti-enumeration: same shape whether or not the account exists.
     return {
       status: 200,
@@ -211,9 +268,7 @@ export class WebLoginService {
         challengeId,
         secret,
         expiresInSeconds: Math.floor(WEB_APP_CODE_TTL_MS / 1000),
-        message: user
-          ? 'Open NovaSafe on your phone and enter the code shown under Devices.'
-          : 'Open NovaSafe on your phone and enter the code shown under Devices.',
+        message: 'Open NovaSafe on your phone and enter the code shown under Devices.',
       },
     };
   }
