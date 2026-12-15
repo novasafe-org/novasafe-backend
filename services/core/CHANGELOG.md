@@ -1,5 +1,11 @@
 # Changelog
 
+## v1.1.55
+
+### Changed
+
+fix(auth): QR instant login with informational heads-up
+
 ## v1.1.54
 
 ### Changed
