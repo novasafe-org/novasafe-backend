@@ -219,6 +219,7 @@ export const postDeviceLoginConsent = async (req: Request, res: Response): Promi
   const alertId = String(req.body?.alertId || req.params.id || '');
   const result = await resolveLoginAlert(userId, alertId, action, {
     actorDeviceKey: deviceKeyFromReq(req),
+    req,
   });
   if (!result.ok) {
     res.status(400).json({ success: false, message: result.message });

@@ -23,17 +23,26 @@ type ChallengeDoc = {
   challengeId: string;
   type: WebLoginType;
   secretHash: string;
-  status: 'pending' | 'code_ready' | 'ready' | 'completed' | 'expired';
+  status:
+    | 'pending'
+    | 'awaiting_approval'
+    | 'code_ready'
+    | 'ready'
+    | 'completed'
+    | 'expired'
+    | 'rejected';
   email?: string | null;
   userId?: ObjectId | null;
   codeHash?: string | null;
   codePlain?: string | null;
   accessToken?: string | null;
+  alertId?: string | null;
   expiresAt: Date;
   createdAt: Date;
   webDeviceKey?: string | null;
   webDeviceName?: string | null;
   webPlatform?: string | null;
+  ipAddress?: string | null;
 };
 
 const hash = (value: string) => crypto.createHash('sha256').update(value).digest('hex');
@@ -92,7 +101,10 @@ export class WebLoginService {
     };
   }
 
-  /** Mobile (authenticated): scan claims the QR and issues a web session for this user. */
+  /**
+   * Mobile scan: hold web session until It’s me / Not me.
+   * Sends (1) informational heads-up and (2) approval prompt — no secrets.
+   */
   async claimQr(req: Request, userId: string, challengeIdRaw: string, secretRaw: string) {
     const challengeId = String(challengeIdRaw || '').trim();
     const secret = String(secretRaw || '').trim();
@@ -104,6 +116,17 @@ export class WebLoginService {
     if (!doc || doc.type !== 'qr' || isExpired(doc) || doc.secretHash !== hash(secret)) {
       return { status: 400, body: { success: false, message: 'This QR code is invalid or has expired. Generate a new one on the web.' } };
     }
+    if (doc.status === 'awaiting_approval' && doc.userId && String(doc.userId) === userId) {
+      return {
+        status: 200,
+        body: {
+          success: true,
+          status: 'awaiting_approval',
+          message: 'Confirm It’s me on the notification to finish web sign-in.',
+          alertId: doc.alertId || null,
+        },
+      };
+    }
     if (doc.status !== 'pending') {
       return { status: 400, body: { success: false, message: 'This QR code was already used.' } };
     }
@@ -113,59 +136,129 @@ export class WebLoginService {
       return { status: 401, body: { success: false, message: 'Authentication required' } };
     }
 
-    // Issue session as a web login for the scanning account (no It’s me hold).
+    const webName = String(doc.webDeviceName || 'Web browser');
+    const webPlatform = String(doc.webPlatform || 'web');
+    const webDeviceKey = String(doc.webDeviceKey || '').trim() || `web-qr-${challengeId}`;
+    const ipAddress = doc.ipAddress ? String(doc.ipAddress) : resolveClientIp(req);
+
+    const { ensurePendingLoginAlert, notifyTrustedDevices } = await import(
+      '../../settings/services/device-sessions.service'
+    );
+    const alertId = await ensurePendingLoginAlert({
+      userId,
+      deviceKey: webDeviceKey,
+      deviceName: webName,
+      platform: webPlatform,
+      locationLabel: null,
+      ipAddress: ipAddress || null,
+      kind: 'new_login',
+      skipPush: true,
+    });
+
+    await col().updateOne(
+      { challengeId },
+      {
+        $set: {
+          status: 'awaiting_approval',
+          userId: new ObjectId(userId),
+          alertId: alertId || null,
+          claimedAt: new Date(),
+        },
+      },
+    );
+
+    const locationBit = ipAddress ? ` · ${ipAddress}` : '';
+    // (1) Informational heads-up — distinct from the approval prompt.
+    await notifyTrustedDevices(userId, null, {
+      title: 'New device login detected',
+      body: `${webName} (${webPlatform})${locationBit} started a QR web sign-in.`,
+      data: {
+        type: 'web_qr_heads_up',
+        loginType: 'qr',
+        deviceName: webName,
+        platform: webPlatform,
+        challengeId,
+        deepLink: '/vault/settings/devices',
+      },
+    });
+    // (2) Approval prompt (It’s me / Not me).
+    if (alertId) {
+      await notifyTrustedDevices(userId, null, {
+        title: 'Is this you?',
+        body: `Approve QR web sign-in from ${webName} (${webPlatform})?`,
+        data: {
+          type: 'new_device_login',
+          kind: 'new_login',
+          alertId,
+          deviceKey: webDeviceKey,
+          deviceName: webName,
+          platform: webPlatform,
+          deepLink: '/vault/settings/devices/new-login',
+        },
+      });
+    }
+
+    logger.info('Web QR login awaiting approval', { challengeId, userId, alertId });
+    return {
+      status: 200,
+      body: {
+        success: true,
+        status: 'awaiting_approval',
+        message: 'Confirm It’s me on your phone to finish web sign-in.',
+        alertId: alertId || null,
+      },
+    };
+  }
+
+  /** After It’s me: issue the web session token so the browser poll can finish. */
+  async finalizeQrAfterApproval(req: Request, userId: string, alertIdRaw: string) {
+    const alertId = String(alertIdRaw || '').trim();
+    if (!alertId) return;
+    const doc = (await col().findOne({
+      type: 'qr',
+      alertId,
+      status: 'awaiting_approval',
+      userId: new ObjectId(userId),
+    })) as ChallengeDoc | null;
+    if (!doc || isExpired(doc)) return;
+
+    const user = await this.users.findByIdActive(userId);
+    if (!user) return;
+
     const session = await this.authResponse.buildFullSession(req, user as never, {
       loginType: 'qr',
       skipDeviceConsent: true,
     });
     if (!session.success) {
-      return { status: 403, body: session };
+      logger.warn('QR finalize failed to build session', { alertId, userId });
+      return;
     }
-
     const token = session.accessToken || session.token;
     await col().updateOne(
-      { challengeId },
+      { challengeId: doc.challengeId },
       {
         $set: {
           status: 'ready',
-          userId: new ObjectId(userId),
           accessToken: token,
           resolvedAt: new Date(),
         },
       },
     );
+    logger.info('Web QR login finalized after approval', {
+      challengeId: doc.challengeId,
+      alertId,
+      userId,
+    });
+  }
 
-    logger.info('Web QR login claimed', { challengeId, userId });
-
-    // Notify other trusted devices (not the scanner) — no secrets in payload.
-    try {
-      const { notifyTrustedDevices } = await import(
-        '../../settings/services/device-sessions.service'
-      );
-      const scannerKey = resolveDeviceKey(req);
-      const webName = String(doc.webDeviceName || 'Web browser');
-      const webPlatform = String(doc.webPlatform || 'web');
-      await notifyTrustedDevices(userId, scannerKey, {
-        title: 'Web sign-in via QR',
-        body: `${webName} (${webPlatform}) signed in with a QR code from this phone.`,
-        data: {
-          type: 'web_qr_login',
-          loginType: 'qr',
-          deviceName: webName,
-          platform: webPlatform,
-          deepLink: '/vault/settings/devices',
-        },
-      });
-    } catch (error) {
-      logger.warn('QR login push failed', {
-        error: error instanceof Error ? error.message : String(error),
-      });
-    }
-
-    return {
-      status: 200,
-      body: { success: true, message: 'Web sign-in approved.' },
-    };
+  /** After Not me: kill the QR challenge so the browser stops waiting. */
+  async cancelQrAfterRejection(alertIdRaw: string) {
+    const alertId = String(alertIdRaw || '').trim();
+    if (!alertId) return;
+    await col().updateMany(
+      { type: 'qr', alertId, status: 'awaiting_approval' },
+      { $set: { status: 'rejected', accessToken: null, resolvedAt: new Date() } },
+    );
   }
 
   /** Public: browser polls until mobile claims the QR. */
@@ -176,9 +269,25 @@ export class WebLoginService {
     if (!doc || doc.type !== 'qr' || doc.secretHash !== hash(secret)) {
       return { status: 404, body: { success: false, message: 'Login request not found.' } };
     }
-    if (isExpired(doc) && doc.status === 'pending') {
+    if (
+      isExpired(doc) &&
+      (doc.status === 'pending' || doc.status === 'awaiting_approval')
+    ) {
       await col().updateOne({ challengeId }, { $set: { status: 'expired' } });
       return { status: 200, body: { success: true, status: 'expired', message: 'This QR code expired. Start again.' } };
+    }
+    if (doc.status === 'rejected') {
+      return {
+        status: 200,
+        body: {
+          success: true,
+          status: 'rejected',
+          message: 'That sign-in was blocked on your phone.',
+        },
+      };
+    }
+    if (doc.status === 'awaiting_approval') {
+      return { status: 200, body: { success: true, status: 'pending' } };
     }
     if (doc.status === 'ready' && doc.accessToken) {
       const token = doc.accessToken;
@@ -213,29 +322,33 @@ export class WebLoginService {
     const secret = crypto.randomBytes(24).toString('base64url');
     const expiresAt = new Date(Date.now() + WEB_APP_CODE_TTL_MS);
     const user = await this.users.findByEmail(email);
+    const device = resolveDeviceInfo(req);
+    const code = user ? `${crypto.randomInt(100_000, 1_000_000)}` : null;
 
     await col().insertOne({
       challengeId,
       type: 'app_code',
       secretHash: hash(secret),
-      status: 'pending',
+      status: code ? 'code_ready' : 'pending',
       email,
       userId: user?._id ? new ObjectId(user._id.toString()) : null,
+      codeHash: code ? hash(code) : null,
+      codePlain: code,
       expiresAt,
       createdAt: new Date(),
+      codePublishedAt: code ? new Date() : null,
       webDeviceKey: resolveDeviceKey(req),
-      webDeviceName: resolveDeviceInfo(req).deviceName,
-      webPlatform: resolveDeviceInfo(req).platform,
+      webDeviceName: device.deviceName,
+      webPlatform: device.platform,
       ipAddress: resolveClientIp(req),
     });
 
-    // Notify trusted phones when the account exists — never include code/secret.
-    if (user?._id) {
+    // Push includes the 6-digit code (product requirement). Tap → Manage Devices.
+    if (user?._id && code) {
       try {
         const { notifyTrustedDevices } = await import(
           '../../settings/services/device-sessions.service'
         );
-        const device = resolveDeviceInfo(req);
         const locationBit = (() => {
           const country = String(req.headers['x-client-country'] || '').trim().toUpperCase();
           const region = String(req.headers['x-client-region'] || '').trim().toUpperCase();
@@ -243,11 +356,14 @@ export class WebLoginService {
           return label ? ` · ${label}` : '';
         })();
         await notifyTrustedDevices(String(user._id), null, {
-          title: 'Web app-code sign-in',
-          body: `A browser (${device.deviceName || 'Web'})${locationBit} needs the code under Manage Devices. Was this you?`,
+          title: 'Web sign-in code',
+          body: `Code ${code} — enter on the web (${device.deviceName || 'browser'})${locationBit}. Valid 1 minute.`,
           data: {
             type: 'web_app_code_login',
             loginType: 'app_code',
+            challengeId,
+            code,
+            expiresAt: expiresAt.toISOString(),
             deviceName: String(device.deviceName || 'Web browser'),
             platform: String(device.platform || 'web'),
             deepLink: '/vault/settings/devices',
@@ -350,6 +466,31 @@ export class WebLoginService {
         },
       },
     );
+
+    try {
+      const { notifyTrustedDevices } = await import(
+        '../../settings/services/device-sessions.service'
+      );
+      const webName = String(doc.webDeviceName || 'Web browser');
+      await notifyTrustedDevices(userId, null, {
+        title: 'Web sign-in code',
+        body: `Code ${code} — enter on the web (${webName}). Valid 1 minute.`,
+        data: {
+          type: 'web_app_code_login',
+          loginType: 'app_code',
+          challengeId,
+          code,
+          expiresAt: expiresAt.toISOString(),
+          deviceName: webName,
+          platform: String(doc.webPlatform || 'web'),
+          deepLink: '/vault/settings/devices',
+        },
+      });
+    } catch (error) {
+      logger.warn('App-code republish push failed', {
+        error: error instanceof Error ? error.message : String(error),
+      });
+    }
 
     return {
       status: 200,

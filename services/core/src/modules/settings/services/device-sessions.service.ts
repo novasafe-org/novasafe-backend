@@ -460,6 +460,8 @@ export async function recordDeviceLoginAlert(input: {
   locationLabel?: string | null;
   ipAddress?: string | null;
   kind: 'new_login' | 'single_device_conflict';
+  /** When true, only persist the alert — caller sends custom pushes. */
+  skipPush?: boolean;
 }): Promise<string | null> {
   const userObjectId = requireUserObjectId(input.userId);
   if (!userObjectId || !input.deviceKey?.trim()) {
@@ -480,13 +482,15 @@ export async function recordDeviceLoginAlert(input: {
   });
 
   const alertId = insert.insertedId.toString();
+  if (input.skipPush) return alertId;
+
   const locationBit = input.locationLabel ? ` · ${input.locationLabel}` : '';
   const ipBit = input.ipAddress ? ` · IP ${String(input.ipAddress).slice(0, 45)}` : '';
   // Push is best-effort — must not fail login / auth response paths.
-  // Never include tokens, passwords, or OTPs in the payload.
+  // Never include tokens, passwords, or OTPs in the payload (password-login path).
   await notifyDevices(input.userId, input.deviceKey, {
-    title: input.kind === 'single_device_conflict' ? 'Device login conflict' : 'New device login',
-    body: `${input.deviceName || 'Unknown device'} (${input.platform || 'unknown'})${locationBit}${ipBit}. Was this you?`,
+    title: input.kind === 'single_device_conflict' ? 'Device login conflict' : 'Is this you?',
+    body: `${input.deviceName || 'Unknown device'} (${input.platform || 'unknown'})${locationBit}${ipBit}. Approve or reject this sign-in.`,
     data: {
       type: 'new_device_login',
       kind: input.kind,
@@ -513,6 +517,7 @@ export async function ensurePendingLoginAlert(input: {
   locationLabel?: string | null;
   ipAddress?: string | null;
   kind: 'new_login' | 'single_device_conflict';
+  skipPush?: boolean;
 }): Promise<string> {
   const userObjectId = requireUserObjectId(input.userId);
   if (!userObjectId) return '';
@@ -524,12 +529,13 @@ export async function ensurePendingLoginAlert(input: {
   });
   if (existing?._id) {
     const alertId = existing._id.toString();
+    if (input.skipPush) return alertId;
     // Re-notify trusted devices (best-effort) so they see the pending login again.
     const locationBit = input.locationLabel ? ` · ${input.locationLabel}` : '';
     const ipBit = input.ipAddress ? ` · IP ${String(input.ipAddress).slice(0, 45)}` : '';
     await notifyDevices(input.userId, input.deviceKey, {
-      title: input.kind === 'single_device_conflict' ? 'Device login conflict' : 'New device login',
-      body: `${input.deviceName || 'Unknown device'} (${input.platform || 'unknown'})${locationBit}${ipBit}. Was this you?`,
+      title: input.kind === 'single_device_conflict' ? 'Device login conflict' : 'Is this you?',
+      body: `${input.deviceName || 'Unknown device'} (${input.platform || 'unknown'})${locationBit}${ipBit}. Approve or reject this sign-in.`,
       data: {
         type: 'new_device_login',
         kind: input.kind,
@@ -667,7 +673,7 @@ export async function resolveLoginAlert(
   userId: string,
   alertId: string,
   action: 'its_me' | 'not_me',
-  options?: { actorDeviceKey?: string | null },
+  options?: { actorDeviceKey?: string | null; req?: import('express').Request | null },
 ): Promise<{ ok: boolean; message: string }> {
   if (!ObjectId.isValid(alertId)) return { ok: false, message: 'Invalid alert id' };
   const userObjectId = requireUserObjectId(userId);
@@ -705,6 +711,18 @@ export async function resolveLoginAlert(
     if (pendingDeviceKey) {
       await repo.markTrusted(userId, pendingDeviceKey);
     }
+    // QR web login held for approval — finalize the browser challenge now.
+    if (options?.req) {
+      try {
+        const { getWebLoginService } = await import('../../auth/services/web-login.service');
+        await getWebLoginService().finalizeQrAfterApproval(options.req, userId, alertId);
+      } catch (error) {
+        logger.warn('QR finalize after approval failed', {
+          alertId,
+          error: error instanceof Error ? error.message : String(error),
+        });
+      }
+    }
     // Notify device B so the waiting interstitial can proceed (poll is primary).
     const bToken = pendingDeviceKey
       ? await repo.findPushTokenForDevice(userId, pendingDeviceKey)
@@ -722,6 +740,16 @@ export async function resolveLoginAlert(
       });
     }
     return { ok: true, message: 'Login confirmed' };
+  }
+
+  try {
+    const { getWebLoginService } = await import('../../auth/services/web-login.service');
+    await getWebLoginService().cancelQrAfterRejection(alertId);
+  } catch (error) {
+    logger.warn('QR cancel after rejection failed', {
+      alertId,
+      error: error instanceof Error ? error.message : String(error),
+    });
   }
 
   // Not me: reject only device B — keep trusted devices signed in.
