@@ -1,0 +1,4 @@
+# Mongoose 8 pins MongoDB Node driver 6.x; CVE-2026-126837 (SRV redirect) is only
+# patched in driver 7.8+. Remediating requires Mongoose 9. Tracked separately.
+# Workaround while on driver 6: prefer mongodb:// host lists over mongodb+srv://.
+CVE-2026-126837

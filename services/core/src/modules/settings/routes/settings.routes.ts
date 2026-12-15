@@ -26,10 +26,13 @@ import {
   verifyMasterPassword,
 } from '../controllers/settings.controller';
 import {
+  claimWebQrLogin,
   getDeviceLoginAlertStatus,
   getDeviceLoginAlerts,
   getDevices,
+  listWebAppCodeChallenges,
   postDeviceLoginConsent,
+  publishWebAppCode,
   registerPushToken,
   removeDevice,
   removeOtherDevices,
@@ -84,6 +87,9 @@ export const createSettingsRoutes = (): Router => {
     asyncHandler(verifyDeviceLoginOtp),
   );
   router.post('/devices/login-consent', authMiddleware, asyncHandler(postDeviceLoginConsent));
+  router.post('/devices/web-login/qr/claim', authMiddleware, asyncHandler(claimWebQrLogin));
+  router.get('/devices/web-login/app-code', authMiddleware, asyncHandler(listWebAppCodeChallenges));
+  router.post('/devices/web-login/app-code/publish', authMiddleware, asyncHandler(publishWebAppCode));
   router.post('/devices/revoke-other-sessions', authMiddleware, asyncHandler(revokeOtherSessions));
   router.post('/devices/remove-other-devices', authMiddleware, asyncHandler(removeOtherDevices));
   router.delete('/devices/:id', authMiddleware, asyncHandler(removeDevice));

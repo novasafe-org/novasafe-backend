@@ -8,6 +8,7 @@ import { getExtensionPairingHandoffService } from '../services/extension-pairing
 import { getPasswordResetService } from '../services/password-reset.service';
 import { getTokenRefreshService } from '../services/token-refresh.service';
 import { getSessionStepUpService } from '../services/session-step-up.service';
+import { getWebLoginService } from '../services/web-login.service';
 
 const send = (res: Response, result: { status: number; body: unknown }) => {
   res.status(result.status).json(result.body);
@@ -198,6 +199,36 @@ export const redeemExtensionPairing = async (req: Request, res: Response): Promi
       String(pairingCode || ''),
       String(installationId || ''),
       String(state || ''),
+    ),
+  );
+};
+
+export const startWebQrLogin = async (req: Request, res: Response): Promise<void> => {
+  send(res, await getWebLoginService().startQr(req));
+};
+
+export const pollWebQrLogin = async (req: Request, res: Response): Promise<void> => {
+  send(
+    res,
+    await getWebLoginService().pollQr(
+      String(req.params.id || req.query.challengeId || ''),
+      String(req.query.secret || req.body?.secret || ''),
+    ),
+  );
+};
+
+export const startWebAppCodeLogin = async (req: Request, res: Response): Promise<void> => {
+  send(res, await getWebLoginService().startAppCode(req, String(req.body?.email || '')));
+};
+
+export const verifyWebAppCodeLogin = async (req: Request, res: Response): Promise<void> => {
+  send(
+    res,
+    await getWebLoginService().verifyAppCode(
+      req,
+      String(req.body?.challengeId || ''),
+      String(req.body?.secret || ''),
+      String(req.body?.code || ''),
     ),
   );
 };

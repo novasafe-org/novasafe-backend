@@ -245,3 +245,47 @@ export const verifyDeviceLoginOtp = async (req: Request, res: Response): Promise
   const result = await getDeviceLoginOtpService().verifyOtp(req, alertId, otp);
   res.status(result.status).json(result.body);
 };
+
+export const claimWebQrLogin = async (req: Request, res: Response): Promise<void> => {
+  const userId = userIdFromReq(req);
+  if (!userId) {
+    res.status(401).json({ success: false, message: 'Authentication required' });
+    return;
+  }
+  const { getWebLoginService } = await import('../../auth/services/web-login.service');
+  const result = await getWebLoginService().claimQr(
+    req,
+    userId,
+    String(req.body?.challengeId || ''),
+    String(req.body?.secret || ''),
+  );
+  res.status(result.status).json(result.body);
+};
+
+export const listWebAppCodeChallenges = async (req: Request, res: Response): Promise<void> => {
+  const userId = userIdFromReq(req);
+  if (!userId) {
+    res.status(401).json({ success: false, message: 'Authentication required' });
+    return;
+  }
+  const { getWebLoginService } = await import('../../auth/services/web-login.service');
+  const email = String(req.user?.email || '');
+  const result = await getWebLoginService().listPendingAppCodes(userId, email);
+  res.status(result.status).json(result.body);
+};
+
+export const publishWebAppCode = async (req: Request, res: Response): Promise<void> => {
+  const userId = userIdFromReq(req);
+  if (!userId) {
+    res.status(401).json({ success: false, message: 'Authentication required' });
+    return;
+  }
+  const { getWebLoginService } = await import('../../auth/services/web-login.service');
+  const email = String(req.user?.email || '');
+  const result = await getWebLoginService().publishAppCode(
+    userId,
+    email,
+    String(req.body?.challengeId || ''),
+  );
+  res.status(result.status).json(result.body);
+};

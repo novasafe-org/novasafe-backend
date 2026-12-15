@@ -38,7 +38,15 @@ export class AuthResponseService {
   async buildFullSession(
     req: Request,
     user: VaultOAuthUserRow,
-    options?: { requiresMasterPasswordSetup?: boolean; requiresVaultSetup?: boolean; oauthIntent?: string },
+    options?: {
+      requiresMasterPasswordSetup?: boolean;
+      requiresVaultSetup?: boolean;
+      oauthIntent?: string;
+      /** How this session was established (stored on the session row). */
+      loginType?: 'password' | 'qr' | 'app_code' | 'google' | 'apple' | 'extension' | string;
+      /** Trusted mobile QR/app-code claim — skip It’s me pending consent. */
+      skipDeviceConsent?: boolean;
+    },
   ): Promise<AuthSuccessResponse | AuthDeviceBlockedResponse> {
     const userId = user._id.toString();
     const deviceDecision = await evaluateDeviceLogin(req, userId);
@@ -105,11 +113,13 @@ export class AuthResponseService {
     const geoRegion = String(snap?.region || req.headers['x-client-region'] || '').trim().toUpperCase();
     const fingerprint = hashDeviceFingerprint(deviceKey, device.platform, osVersion);
 
+    const loginType = String(options?.loginType || 'password').trim() || 'password';
     const sessionPayload: Record<string, unknown> = {
       userId: new ObjectId(userId),
       tokenId: tokenResult.tokenId,
       revoked: false,
       source: platformCtx?.legacySource ?? req.source ?? 'mobile',
+      loginType,
       ipAddress,
       deviceName: device.deviceName,
       platform: device.platform,
@@ -167,7 +177,9 @@ export class AuthResponseService {
     }
 
     await this.sessions.create(sessionPayload as Partial<ISession>);
-    const pendingDeviceConsent = await registerTrustedDeviceForLogin(req, userId, deviceKey);
+    const pendingDeviceConsent = await registerTrustedDeviceForLogin(req, userId, deviceKey, {
+      skipConsent: Boolean(options?.skipDeviceConsent),
+    });
     await touchSessionDeviceId(tokenResult.tokenId, deviceKey);
 
     let deviceTrust: { token: string; expiresAt: string } | null = null;
