@@ -1,5 +1,11 @@
 # Changelog
 
+## v1.1.53
+
+### Changed
+
+fix(auth): safe login pushes for app-code and device alerts
+
 ## v1.1.52
 
 ### Changed
