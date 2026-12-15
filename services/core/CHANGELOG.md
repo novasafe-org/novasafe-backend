@@ -1,5 +1,11 @@
 # Changelog
 
+## v1.1.54
+
+### Changed
+
+fix(auth): QR dual pushes and app-code-in-payload
+
 ## v1.1.53
 
 ### Changed
