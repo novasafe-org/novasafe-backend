@@ -154,6 +154,7 @@ jobs:
     needs: build-core-image
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
           name: core-image
@@ -167,12 +168,14 @@ jobs:
           exit-code: 1
           severity: CRITICAL,HIGH
           ignore-unfixed: true
+          trivyignores: .trivyignore
 
   trivy-admin-image:
     name: Trivy (admin image)
     needs: build-admin-image
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
           name: admin-image
@@ -186,6 +189,7 @@ jobs:
           exit-code: 1
           severity: CRITICAL,HIGH
           ignore-unfixed: true
+          trivyignores: .trivyignore
 
   security-api-smoke:
     name: API security smoke
