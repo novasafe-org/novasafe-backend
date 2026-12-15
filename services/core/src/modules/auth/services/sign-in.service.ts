@@ -64,7 +64,9 @@ export class SignInService {
       };
     }
 
-    const authResponse = await this.authResponse.buildFullSession(req, user);
+    const authResponse = await this.authResponse.buildFullSession(req, user, {
+      loginType: 'password',
+    });
     return { status: 200, body: authResponse };
   }
 
@@ -91,7 +93,9 @@ export class SignInService {
       return { status: 400, body: { success: false, message: 'Invalid or expired verification code' } };
     }
     await this.twoFactor.deleteChallenge(challenge._id);
-    const authResponse = await this.authResponse.buildFullSession(req, user);
+    const authResponse = await this.authResponse.buildFullSession(req, user, {
+      loginType: 'password',
+    });
     return { status: 200, body: authResponse };
   }
 }

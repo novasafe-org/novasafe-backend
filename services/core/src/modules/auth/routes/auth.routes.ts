@@ -15,6 +15,10 @@ import {
   pairExtension,
   createExtensionPairingHandoff,
   redeemExtensionPairing,
+  startWebQrLogin,
+  pollWebQrLogin,
+  startWebAppCodeLogin,
+  verifyWebAppCodeLogin,
   refreshSession,
   silentResumeDevice,
   requestSessionStepUpOtp,
@@ -49,6 +53,10 @@ export const createAuthRoutes = (): Router => {
   router.post('/extension/pair', authMiddleware, asyncHandler(pairExtension));
   router.post('/extension/pairing-handoff', authMiddleware, asyncHandler(createExtensionPairingHandoff));
   router.post('/extension/redeem-pairing', authRateLimiter, asyncHandler(redeemExtensionPairing));
+  router.post('/web-login/qr/start', authRateLimiter, asyncHandler(startWebQrLogin));
+  router.get('/web-login/qr/:id/status', authRateLimiter, asyncHandler(pollWebQrLogin));
+  router.post('/web-login/app-code/start', authRateLimiter, asyncHandler(startWebAppCodeLogin));
+  router.post('/web-login/app-code/verify', authRateLimiter, asyncHandler(verifyWebAppCodeLogin));
   router.post('/password-reset/request', authRateLimiter, asyncHandler(requestPasswordReset));
   router.post('/password-reset/verify-otp', authRateLimiter, asyncHandler(verifyPasswordResetOtp));
   router.post('/password-reset/confirm', authRateLimiter, asyncHandler(confirmPasswordReset));

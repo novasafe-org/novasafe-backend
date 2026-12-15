@@ -208,7 +208,14 @@ export async function removeDeviceSession(input: {
   await db.updateOne(
     COLLECTIONS.sessions,
     { _id: new ObjectId(input.sessionId), userId: userObjectId },
-    { $set: { revoked: true, revokedAt: new Date(), source: 'mobile' } },
+    {
+      $set: {
+        revoked: true,
+        revokedAt: new Date(),
+        refreshTokenHash: null,
+        source: 'mobile',
+      },
+    },
   );
 
   const endedDeviceKey = session.deviceId ? String(session.deviceId) : null;
@@ -279,7 +286,14 @@ export async function revokeAllSessionsExceptCurrent(
       revoked: { $ne: true },
       tokenId: { $ne: currentTokenId },
     },
-    { $set: { revoked: true, revokedAt: new Date(), source: 'mobile' } },
+    {
+      $set: {
+        revoked: true,
+        revokedAt: new Date(),
+        refreshTokenHash: null,
+        source: 'mobile',
+      },
+    },
   );
 
   await sendSessionEndedPush(endedTokens, {
@@ -337,7 +351,14 @@ export async function removeAllDevicesExceptCurrent(
 
   const revokeResult = await db.getDb().collection(COLLECTIONS.sessions).updateMany(
     sessionFilter,
-    { $set: { revoked: true, revokedAt: new Date(), source: 'mobile' } },
+    {
+      $set: {
+        revoked: true,
+        revokedAt: new Date(),
+        refreshTokenHash: null,
+        source: 'mobile',
+      },
+    },
   );
 
   await sendSessionEndedPush(endedTokens, {
@@ -381,7 +402,14 @@ export async function revokeOtherActiveSessions(
       revoked: { $ne: true },
       deviceId: { $ne: keepDeviceKey },
     },
-    { $set: { revoked: true, revokedAt: new Date(), source: 'mobile' } },
+    {
+      $set: {
+        revoked: true,
+        revokedAt: new Date(),
+        refreshTokenHash: null,
+        source: 'mobile',
+      },
+    },
   );
 
   const repo = getTrustedDeviceRepository();
@@ -601,30 +629,11 @@ export async function getLoginAlertStatus(
   });
   if (!alert) return { ok: false, message: 'Alert not found' };
 
-  let status = String(alert.status || 'pending');
+  // Read-only: never auto-confirm here. Side-effect confirms on status poll
+  // bypassed web approval holds and marked alerts resolved before It’s me / Not me.
+  // No-live-approver unstick is handled at login via OTP fallback.
+  const status = String(alert.status || 'pending');
   const pendingDeviceKey = alert.deviceKey ? String(alert.deviceKey) : '';
-
-  // Unstick allow-login: if still pending and no other trusted device is online
-  // to approve, auto-confirm and trust this device.
-  if (status === 'pending' && pendingDeviceKey) {
-    const { hasLiveApproverDevice } = await import('../../auth/services/device-trust.service');
-    const canBeApproved = await hasLiveApproverDevice(userId, pendingDeviceKey);
-    if (!canBeApproved) {
-      const repo = getTrustedDeviceRepository();
-      await repo.markTrusted(userId, pendingDeviceKey);
-      await db.updateOne(
-        COLLECTIONS.deviceLoginAlerts,
-        { _id: new ObjectId(alertId), userId: userObjectId, status: 'pending' },
-        { $set: { status: 'confirmed', resolvedAt: new Date(), autoConfirmed: true } },
-      );
-      status = 'confirmed';
-      logger.info('Auto-confirmed login alert — no live approver device', {
-        userId,
-        alertId,
-        deviceKey: pendingDeviceKey,
-      });
-    }
-  }
 
   return {
     ok: true,
@@ -744,7 +753,14 @@ export async function resolveLoginAlert(
         revoked: { $ne: true },
         $or: [{ deviceId: pendingDeviceKey }, { deviceKey: pendingDeviceKey }],
       },
-      { $set: { revoked: true, revokedAt: new Date(), source: 'mobile' } },
+      {
+        $set: {
+          revoked: true,
+          revokedAt: new Date(),
+          refreshTokenHash: null,
+          source: 'mobile',
+        },
+      },
     );
     await repo.deactivateDevice(userId, pendingDeviceKey);
   }

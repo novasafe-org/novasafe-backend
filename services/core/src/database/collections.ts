@@ -42,6 +42,8 @@ export const COLLECTIONS = {
   devices: 'devices',
   /** Pending new-login / single-device conflict alerts (push + in-app consent). */
   deviceLoginAlerts: 'deviceLoginAlerts',
+  /** Web QR / app-code login challenges (short-lived). */
+  webLoginChallenges: 'webLoginChallenges',
   /** Reserved for in-app / push notification records. */
   notifications: 'notifications',
   /** Reserved for platform audit trail (separate from export history). */

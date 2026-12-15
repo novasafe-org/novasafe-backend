@@ -355,6 +355,7 @@ export const registerTrustedDeviceForLogin = async (
   req: Request,
   userId: string,
   deviceKey: string,
+  options?: { skipConsent?: boolean },
 ): Promise<PendingDeviceConsent | null> => {
   const device = resolveDeviceInfo(req);
   const ctx = getRequestContext();
@@ -372,14 +373,15 @@ export const registerTrustedDeviceForLogin = async (
     req.body?.forceReplaceSessions === true || req.body?.forceReplaceSessions === 'true',
   );
   const source = ctx?.legacySource ?? req.source ?? 'mobile';
+  const skipConsent = Boolean(options?.skipConsent);
 
   const canBeApproved =
-    trustedCount > 0 && !alreadyTrusted && !forceReplace
+    trustedCount > 0 && !alreadyTrusted && !forceReplace && !skipConsent
       ? await hasLiveApproverDevice(userId, deviceKey)
       : false;
 
-  // First trusted slot, already trusted, or explicit replace → trust immediately.
-  if (alreadyTrusted || forceReplace || trustedCount === 0) {
+  // First trusted slot, already trusted, QR/app-code claim, or replace → trust immediately.
+  if (alreadyTrusted || forceReplace || trustedCount === 0 || skipConsent) {
     // If trusted via fingerprint after reinstall, rebind old key → current install UUID.
     if (alreadyTrusted && hardwareFingerprint) {
       const byHw = await repo.findByUserAndHardwareFingerprint(userId, hardwareFingerprint);

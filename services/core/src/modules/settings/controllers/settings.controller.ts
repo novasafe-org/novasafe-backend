@@ -392,7 +392,14 @@ export const revokeSession = async (req: Request, res: Response): Promise<void> 
   await db.updateOne(
     COLLECTIONS.sessions,
     { _id: new ObjectId(sessionId), userId: userObjectId },
-    { $set: { revoked: true, revokedAt: new Date(), source: 'mobile' } },
+    {
+      $set: {
+        revoked: true,
+        revokedAt: new Date(),
+        refreshTokenHash: null,
+        source: 'mobile',
+      },
+    },
   );
   res.status(200).json({ success: true, source: req.source, message: 'Session revoked' });
 };
@@ -403,7 +410,14 @@ export const revokeAllOtherSessions = async (req: Request, res: Response): Promi
   if (!req.tokenId) return void res.status(400).json({ success: false, message: 'Current session token not found' });
   const result = await db.getDb().collection(COLLECTIONS.sessions).updateMany(
     { userId: userObjectId, revoked: { $ne: true }, tokenId: { $ne: req.tokenId } },
-    { $set: { revoked: true, revokedAt: new Date(), source: 'mobile' } },
+    {
+      $set: {
+        revoked: true,
+        revokedAt: new Date(),
+        refreshTokenHash: null,
+        source: 'mobile',
+      },
+    },
   );
   res.status(200).json({
     success: true,
