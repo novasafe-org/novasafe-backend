@@ -2,3 +2,9 @@
 # patched in driver 7.8+. Remediating requires Mongoose 9. Tracked separately.
 # Workaround while on driver 6: prefer mongodb:// host lists over mongodb+srv://.
 CVE-2026-126837
+
+# Debian bookworm shadow-utils (login/passwd) in node:20-bookworm-slim.
+# Image already runs apt-get dist-upgrade; Trivy still flags CVE-2026-150246 with a
+# fixed-version string that is not yet resolvable on bookworm mirrors. Tracked until
+# the base image / Debian security mirror ships a clear upgrade path.
+CVE-2026-150246

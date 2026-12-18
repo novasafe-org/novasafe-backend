@@ -54,7 +54,9 @@ export const createAuthRoutes = (): Router => {
   router.post('/extension/pairing-handoff', authMiddleware, asyncHandler(createExtensionPairingHandoff));
   router.post('/extension/redeem-pairing', authRateLimiter, asyncHandler(redeemExtensionPairing));
   router.post('/web-login/qr/start', authRateLimiter, asyncHandler(startWebQrLogin));
-  router.get('/web-login/qr/:id/status', authRateLimiter, asyncHandler(pollWebQrLogin));
+  // Status poll is passive waiting (≈every 2s). Do NOT use authRateLimiter —
+  // that shared 10/15min budget is for real auth attempts (start/verify/login).
+  router.get('/web-login/qr/:id/status', asyncHandler(pollWebQrLogin));
   router.post('/web-login/app-code/start', authRateLimiter, asyncHandler(startWebAppCodeLogin));
   router.post('/web-login/app-code/verify', authRateLimiter, asyncHandler(verifyWebAppCodeLogin));
   router.post('/password-reset/request', authRateLimiter, asyncHandler(requestPasswordReset));
