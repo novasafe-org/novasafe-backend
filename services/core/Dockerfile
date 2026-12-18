@@ -55,6 +55,7 @@ WORKDIR /app
 RUN apt-get update \
     && apt-get dist-upgrade -y \
     && apt-get install -y --no-install-recommends ca-certificates curl \
+    && apt-get install -y --only-upgrade login passwd || true \
     && rm -rf /var/lib/apt/lists/* \
     && update-ca-certificates
 
