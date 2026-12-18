@@ -1,5 +1,11 @@
 # Changelog
 
+## v1.1.56
+
+### Changed
+
+fix(auth): exempt QR status poll from auth rate limiter
+
 ## v1.1.55
 
 ### Changed
