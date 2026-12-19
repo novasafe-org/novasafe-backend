@@ -5,6 +5,7 @@ import {
   deleteDocumentHandler,
   downloadDocumentHandler,
   getDocument,
+  getDocumentNasGrant,
   getDocuments,
   updateDocumentHandler,
   uploadDocumentHandler,
@@ -35,6 +36,7 @@ export const createDocumentsRoutes = (): Router => {
   router.delete('/folders/:id', authMiddleware, deleteDocumentFolderHandler);
   router.post('/upload', authMiddleware, upload.single('file'), uploadDocumentHandler);
   router.get('/:id', authMiddleware, getDocument);
+  router.get('/:id/nas-grant', authMiddleware, getDocumentNasGrant);
   router.get('/:id/download', authMiddleware, downloadDocumentHandler);
   router.put('/:id', authMiddleware, updateDocumentHandler);
   router.patch('/:id', authMiddleware, updateDocumentHandler);

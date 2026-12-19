@@ -305,6 +305,47 @@ export const nasDownloadFile = async (fileId: string): Promise<Response> => {
   }
 };
 
+export type NasSignedDownload = {
+  url: string;
+  expiresAt: string;
+  expiresIn: number;
+};
+
+type NasSignDownloadData = {
+  path?: string;
+  expiresAt?: string;
+  expiresIn?: number;
+};
+
+/** Mint a short-lived, file-scoped NAS download URL. Never returns the NAS JWT. */
+export const nasSignDownload = async (
+  fileId: string,
+  opts?: { inline?: boolean; ttlSeconds?: number },
+): Promise<NasSignedDownload> => {
+  const id = encodeURIComponent(fileId);
+  const { data } = await nasRequest<NasSignDownloadData>({
+    method: 'POST',
+    path: `/files/${id}/sign-download`,
+    json: {
+      inline: opts?.inline !== false,
+      ttlSeconds: opts?.ttlSeconds ?? 90,
+    },
+  });
+  const path = String(data?.path || '').trim();
+  if (!path.startsWith('/files/signed/')) {
+    throw new StorageError(
+      'Document storage error. Please try again.',
+      502,
+      StorageErrorCodes.STORAGE_UPSTREAM_ERROR,
+    );
+  }
+  return {
+    url: `${nasConfig.baseUrl}${path}`,
+    expiresAt: String(data?.expiresAt || ''),
+    expiresIn: Number(data?.expiresIn || 90),
+  };
+};
+
 /** Delete a NAS file by id. */
 export const nasDeleteFile = async (fileId: string): Promise<void> => {
   const id = encodeURIComponent(fileId);

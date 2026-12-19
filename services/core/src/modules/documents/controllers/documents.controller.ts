@@ -3,7 +3,7 @@ import { ObjectId } from '../../../database/object-id';
 import { ShareResourceType } from '../../../database/schemas/sharing';
 import { AppError } from '../../../shared/errors';
 import { logger } from '../../../shared/logger';
-import { getNasAccessToken, nasConfig } from '../../../shared/nas';
+import { getNasAccessToken, nasConfig, nasSignDownload } from '../../../shared/nas';
 import { StorageErrorCodes } from '../../../shared/storage';
 import {
   ACCESS_REVOKED_ERROR,
@@ -228,6 +228,65 @@ export const getDocument = async (req: Request, res: Response): Promise<void> =>
         ? { sharedPermission: resolved.sharedPermission, shared: true }
         : {}),
       data: doc,
+    });
+  } catch (err) {
+    if (sendAppError(res, err)) return;
+    throw err;
+  }
+};
+
+/** Issue a short-lived NAS URL the browser can fetch. Never returns the NAS JWT. */
+export const getDocumentNasGrant = async (req: Request, res: Response): Promise<void> => {
+  const userId = requireUserId(req);
+  if (!userId) {
+    res.status(401).json({ success: false, message: 'Authentication required' });
+    return;
+  }
+  if (rejectInvalidDocumentId(res, req.params.id)) return;
+  try {
+    const resolved = await resolveDocumentOwnerForView(req, userId, req.params.id);
+    if (resolved.ok === false) {
+      if (resolved.revoked) {
+        res.status(403).json({
+          success: false,
+          code: ACCESS_REVOKED_ERROR.code,
+          message: ACCESS_REVOKED_ERROR.message,
+        });
+        return;
+      }
+      res.status(404).json({
+        success: false,
+        code: 'DOCUMENT_NOT_FOUND',
+        message: 'Document not found.',
+      });
+      return;
+    }
+    const doc = await getDocumentById(resolved.ownerUserId, req.params.id);
+    if (!doc?.storageKey) {
+      res.status(404).json({
+        success: false,
+        code: 'DOCUMENT_NOT_FOUND',
+        message: 'Document not found.',
+      });
+      return;
+    }
+    if (!nasConfig.enabled) {
+      res.status(503).json({
+        success: false,
+        code: StorageErrorCodes.STORAGE_MISCONFIGURED,
+        message: 'Document storage is not available right now.',
+      });
+      return;
+    }
+    const grant = await nasSignDownload(doc.storageKey, { inline: true, ttlSeconds: 90 });
+    res.status(200).json({
+      success: true,
+      source: sendSource(req),
+      data: {
+        url: grant.url,
+        expiresAt: grant.expiresAt,
+        expiresIn: grant.expiresIn,
+      },
     });
   } catch (err) {
     if (sendAppError(res, err)) return;
