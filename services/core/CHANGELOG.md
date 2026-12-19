@@ -1,5 +1,11 @@
 # Changelog
 
+## v1.1.58
+
+### Changed
+
+Issue short-lived NAS download grants
+
 ## v1.1.57
 
 ### Changed
