@@ -1,5 +1,11 @@
 # Changelog
 
+## v1.1.57
+
+### Changed
+
+fix(documents): reject JSON/HTML storage error bodies on download
+
 ## v1.1.56
 
 ### Changed
