@@ -397,6 +397,39 @@ export const downloadDocumentHandler = async (req: Request, res: Response): Prom
         StorageErrorCodes.STORAGE_UPSTREAM_ERROR,
       );
     }
+    const upstreamMime = (contentType || '').toLowerCase();
+    const asciiHead = buf.subarray(0, 64).toString('utf8').trim().toLowerCase();
+    const magic = buf.subarray(0, 4);
+    const looksLikeKnownFile =
+      magic.toString('ascii').startsWith('%PDF') ||
+      (magic[0] === 0x89 && magic[1] === 0x50 && magic[2] === 0x4e && magic[3] === 0x47) ||
+      (magic[0] === 0xff && magic[1] === 0xd8 && magic[2] === 0xff) ||
+      magic.toString('ascii').startsWith('GIF8') ||
+      magic.toString('ascii').startsWith('RIFF') ||
+      (magic[0] === 0x50 && magic[1] === 0x4b) ||
+      (magic[0] === 0x42 && magic[1] === 0x4d);
+    const looksLikeStorageError =
+      !looksLikeKnownFile &&
+      (upstreamMime.includes('application/json') ||
+        upstreamMime.includes('text/html') ||
+        asciiHead.startsWith('<!doctype html') ||
+        asciiHead.startsWith('<html') ||
+        (asciiHead.startsWith('{') &&
+          /"success"\s*:\s*false/.test(buf.subarray(0, 400).toString('utf8'))));
+    if (looksLikeStorageError) {
+      logger.error('Upstream returned a non-file body for document download', {
+        docId: req.params.id,
+        storageKey: doc.storageKey,
+        upstreamStatus: upstream.status,
+        contentType,
+        bytesRead: buf.length,
+      });
+      throw new AppError(
+        'Could not download the document. Please try again.',
+        502,
+        StorageErrorCodes.STORAGE_UPSTREAM_ERROR,
+      );
+    }
     logger.info('Upstream download body read complete', {
       docId: req.params.id,
       storageKey: doc.storageKey,
