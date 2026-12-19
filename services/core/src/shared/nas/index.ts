@@ -14,11 +14,13 @@ export {
   nasRequest,
   nasUploadFile,
   nasDownloadFile,
+  nasSignDownload,
   nasDeleteFile,
   nasCreateFolder,
   nasRenameFolder,
   nasDeleteFolder,
   type NasFileMeta,
   type NasRequestInit,
+  type NasSignedDownload,
 } from './nas.client';
 export { createNasStorageDriver } from './nas.driver';
