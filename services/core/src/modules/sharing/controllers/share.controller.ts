@@ -15,6 +15,7 @@ import {
   suspendRecipient,
   touchReceivedAccess,
   unsuspendRecipient,
+  updateShareAccess,
 } from '../services/sharing.service';
 
 const requireUser = (req: Request): { id: string; email: string; name: string } | null => {
@@ -86,6 +87,7 @@ export const createShare = async (req: Request, res: Response): Promise<void> =>
     recipientEmails,
     permissionRaw: body.permission,
     expiresInDaysRaw: body.expiresInDays,
+    neverExpiresRaw: body.neverExpires,
     source: source(req),
     resourceTypeRaw: body.resourceType,
   });
@@ -111,6 +113,7 @@ export const createShare = async (req: Request, res: Response): Promise<void> =>
     message: result.message,
     shares: result.shares,
     expiresInDays: result.expiresInDays,
+    neverExpires: result.neverExpires,
   });
 };
 
@@ -142,7 +145,13 @@ export const sendShareInvite = async (req: Request, res: Response): Promise<void
     resourceIds: resourceIds.length ? resourceIds : undefined,
     recipientEmails: body.recipientEmails || (body.recipientEmail ? [body.recipientEmail] : []),
     permission: body.permission,
-    expiresInDays: body.expiresInDays ?? 7,
+    expiresInDays:
+      body.neverExpires === true
+        ? 0
+        : body.expiresInDays === undefined
+          ? 7
+          : body.expiresInDays,
+    neverExpires: body.neverExpires,
   };
   await createShare(req, res);
 };
@@ -179,6 +188,44 @@ export const getShare = async (req: Request, res: Response): Promise<void> => {
     return;
   }
   res.status(200).json({ success: true, source: source(req), share: result.share });
+};
+
+export const updateShareAccessInvite = async (req: Request, res: Response): Promise<void> => {
+  const user = requireUser(req);
+  if (!user) {
+    res.status(401).json({ success: false, message: 'Authentication required' });
+    return;
+  }
+  const body = req.body || {};
+  const result = await updateShareAccess({
+    shareId: req.params.shareId,
+    senderId: user.id,
+    permissionRaw: Object.prototype.hasOwnProperty.call(body, 'permission')
+      ? body.permission
+      : undefined,
+    expiresInDaysRaw: Object.prototype.hasOwnProperty.call(body, 'expiresInDays')
+      ? body.expiresInDays
+      : undefined,
+    neverExpiresRaw: body.neverExpires,
+  });
+  if (!result.ok) {
+    const status =
+      result.error.code === 'SHARE_NOT_FOUND'
+        ? 404
+        : result.error.code === 'SHARE_EXPIRED'
+          ? 410
+          : result.error.code === 'SHARE_REVOKED' || result.error.code === 'ACCESS_REVOKED'
+            ? 403
+            : 400;
+    res.status(status).json({ success: false, code: result.error.code, message: result.error.message });
+    return;
+  }
+  res.status(200).json({
+    success: true,
+    source: source(req),
+    message: 'Share access updated',
+    share: result.share,
+  });
 };
 
 export const revokeShareRecipient = async (req: Request, res: Response): Promise<void> => {

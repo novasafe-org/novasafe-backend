@@ -5,6 +5,7 @@ import { getNativeMongo } from '../../../database/adapters/native-mongo.adapter'
 import { SharePermission } from '../../../database/schemas/common/sharing-permission.schema';
 import {
   SHARE_EXPIRY_DEFAULT_DAYS,
+  SHARE_EXPIRY_NEVER,
   SHARE_EXPIRY_PRESETS_DAYS,
   SHARE_MAX_RECIPIENTS,
   ShareRecipientStatus,
@@ -36,12 +37,83 @@ export const parsePermission = (raw: unknown): SharePermission => {
   return SharePermission.Viewer;
 };
 
-export const parseExpiryDays = (raw: unknown): ShareExpiryPresetDays => {
+/** True when the client sent a recognized Viewer/Editor value. */
+export const isKnownSharePermission = (raw: unknown): boolean => {
+  const value = String(raw || '')
+    .trim()
+    .toLowerCase();
+  return (
+    value === 'editor' ||
+    value === 'can edit' ||
+    value === 'can-edit' ||
+    value === 'edit' ||
+    value === 'viewer' ||
+    value === 'view only' ||
+    value === 'view-only' ||
+    value === 'view'
+  );
+};
+
+export type ShareExpiryChoice = ShareExpiryPresetDays | null;
+
+const isNeverExpiryToken = (raw: unknown): boolean => {
+  if (raw === null || raw === SHARE_EXPIRY_NEVER) return true;
+  const token = String(raw ?? '')
+    .trim()
+    .toLowerCase();
+  return token === 'never' || token === 'none' || token === '0';
+};
+
+/**
+ * Resolve a share expiry choice.
+ * - omitted / invalid → default 7 days (existing clients)
+ * - 1, 2, 3, 7, 15, 30 → that many days
+ * - null, 0, "never", or neverExpires=true → no expiry
+ */
+export const parseShareExpiry = (
+  raw: unknown,
+  neverExpiresRaw?: unknown,
+): ShareExpiryChoice => {
+  if (neverExpiresRaw === true || neverExpiresRaw === 'true' || neverExpiresRaw === 1) {
+    return null;
+  }
+  if (raw === undefined || raw === '') return SHARE_EXPIRY_DEFAULT_DAYS;
+  if (isNeverExpiryToken(raw)) return null;
   const n = Number(raw);
   if ((SHARE_EXPIRY_PRESETS_DAYS as readonly number[]).includes(n)) {
     return n as ShareExpiryPresetDays;
   }
   return SHARE_EXPIRY_DEFAULT_DAYS;
+};
+
+/**
+ * Same tokens as parseShareExpiry, but unknown values are rejected instead of
+ * falling back to 7. Used by update-access so a typo cannot silently shorten a share.
+ */
+export const parseShareExpiryStrict = (
+  raw: unknown,
+  neverExpiresRaw?: unknown,
+): ShareExpiryChoice | undefined => {
+  if (neverExpiresRaw === true || neverExpiresRaw === 'true' || neverExpiresRaw === 1) {
+    return null;
+  }
+  if (raw === undefined) return undefined;
+  if (isNeverExpiryToken(raw)) return null;
+  const n = Number(raw);
+  if ((SHARE_EXPIRY_PRESETS_DAYS as readonly number[]).includes(n)) {
+    return n as ShareExpiryPresetDays;
+  }
+  return undefined;
+};
+
+export const parseExpiryDays = (raw: unknown): ShareExpiryPresetDays => {
+  const parsed = parseShareExpiry(raw);
+  return parsed ?? SHARE_EXPIRY_DEFAULT_DAYS;
+};
+
+export const expiresAtFromChoice = (choice: ShareExpiryChoice, now = new Date()): Date | null => {
+  if (choice == null) return null;
+  return new Date(now.getTime() + choice * 24 * 60 * 60 * 1000);
 };
 
 const isActiveRecipientStatus = (status: string) =>
@@ -126,6 +198,7 @@ const toShareSummary = (doc: any) => {
     permissionLabel: permissionLabel(share.permission),
     status: share.status,
     expiresAt: share.expiresAt || null,
+    neverExpires: !share.expiresAt,
     lastAccessedAt: share.lastAccessedAt || null,
     recipientCount: share.recipientCount ?? recipients.length,
     activeRecipientCount: share.activeRecipientCount ?? countActiveRecipients(recipients),
@@ -553,6 +626,7 @@ export const createShares = async (params: {
   recipientEmails: string[];
   permissionRaw: unknown;
   expiresInDaysRaw: unknown;
+  neverExpiresRaw?: unknown;
   source?: string;
   /** Defaults to vault_item; pass `card` to share NovaSafe Cards. */
   resourceTypeRaw?: unknown;
@@ -612,9 +686,9 @@ export const createShares = async (params: {
   }
 
   const permission = parsePermission(params.permissionRaw);
-  const expiresInDays = parseExpiryDays(params.expiresInDaysRaw);
+  const expiresInDays = parseShareExpiry(params.expiresInDaysRaw, params.neverExpiresRaw);
   const now = new Date();
-  const expiresAt = new Date(now.getTime() + expiresInDays * 24 * 60 * 60 * 1000);
+  const expiresAt = expiresAtFromChoice(expiresInDays, now);
   const created: any[] = [];
 
   for (const resourceId of resourceIds) {
@@ -826,6 +900,7 @@ export const createShares = async (params: {
     message: 'Item shared securely',
     shares: created,
     expiresInDays,
+    neverExpires: expiresInDays == null,
   };
 };
 
@@ -1028,6 +1103,98 @@ export const getShareDetail = async (shareId: string, userId: string) => {
     return { ok: false as const, error: { code: 'SHARE_NOT_FOUND', message: 'Share not found' } };
   }
   return { ok: true as const, share: toShareDetail(maybeMarkExpired(doc)) };
+};
+
+/**
+ * Update permission and/or expiry on an existing share owned by the sender.
+ * Does not add recipients and does not send invite email.
+ */
+export const updateShareAccess = async (params: {
+  shareId: string;
+  senderId: string;
+  permissionRaw?: unknown;
+  expiresInDaysRaw?: unknown;
+  neverExpiresRaw?: unknown;
+}) => {
+  if (!ObjectId.isValid(params.shareId)) {
+    return { ok: false as const, error: { code: 'INVALID_SHARE', message: 'Invalid share id' } };
+  }
+  const hasPermission = params.permissionRaw !== undefined && params.permissionRaw !== null;
+  const hasExpiry =
+    params.expiresInDaysRaw !== undefined ||
+    params.neverExpiresRaw === true ||
+    params.neverExpiresRaw === 'true' ||
+    params.neverExpiresRaw === 1;
+  if (!hasPermission && !hasExpiry) {
+    return {
+      ok: false as const,
+      error: {
+        code: 'INVALID_ACCESS_UPDATE',
+        message: 'Provide a permission and/or expiry to update',
+      },
+    };
+  }
+  if (hasPermission && !isKnownSharePermission(params.permissionRaw)) {
+    return {
+      ok: false as const,
+      error: { code: 'INVALID_PERMISSION', message: 'Permission must be Viewer or Editor' },
+    };
+  }
+  const expiryChoice = hasExpiry
+    ? parseShareExpiryStrict(params.expiresInDaysRaw, params.neverExpiresRaw)
+    : undefined;
+  if (hasExpiry && expiryChoice === undefined) {
+    return {
+      ok: false as const,
+      error: {
+        code: 'INVALID_EXPIRY',
+        message: 'expiresInDays must be 1, 2, 3, 7, 15, 30, or 0 for never',
+      },
+    };
+  }
+
+  const doc = await col().findOne(
+    activeShareFilter({
+      _id: new ObjectId(params.shareId),
+      senderId: new ObjectId(params.senderId),
+    }),
+  );
+  if (!doc) {
+    return { ok: false as const, error: { code: 'SHARE_NOT_FOUND', message: 'Share not found' } };
+  }
+  if (doc.status === ShareStatus.Revoked) {
+    return {
+      ok: false as const,
+      error: { code: 'SHARE_REVOKED', message: 'This share has been revoked' },
+    };
+  }
+  const marked = maybeMarkExpired(doc);
+  if (marked.status === ShareStatus.Expired) {
+    return {
+      ok: false as const,
+      error: { code: 'SHARE_EXPIRED', message: 'This share has expired' },
+    };
+  }
+  if (doc.status !== ShareStatus.Active) {
+    return { ok: false as const, error: { code: 'SHARE_NOT_FOUND', message: 'Share not found' } };
+  }
+
+  const now = new Date();
+  const $set: Record<string, unknown> = {
+    updatedAt: now,
+    updatedBy: new ObjectId(params.senderId),
+  };
+  if (hasPermission) {
+    $set.permission = parsePermission(params.permissionRaw);
+  }
+  if (hasExpiry) {
+    $set.expiresAt = expiresAtFromChoice(expiryChoice ?? null, now);
+    $set.status = ShareStatus.Active;
+  }
+
+  await col().updateOne({ _id: doc._id }, { $set });
+  const updated = await col().findOne({ _id: doc._id });
+  return { ok: true as const, share: toShareDetail(maybeMarkExpired(updated)) };
 };
 
 const findRecipientIndex = (recipients: any[], recipientKey: string) => {

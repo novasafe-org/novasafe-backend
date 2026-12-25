@@ -1,6 +1,7 @@
 export type { IShareRecord, IShareRecipient } from './sharing.interface';
 export {
   SHARE_EXPIRY_DEFAULT_DAYS,
+  SHARE_EXPIRY_NEVER,
   SHARE_EXPIRY_PRESETS_DAYS,
   SHARE_MAX_RECIPIENTS,
   ShareRecipientStatus,

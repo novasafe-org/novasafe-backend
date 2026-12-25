@@ -15,6 +15,7 @@ import {
   sendShareInvite,
   suspendShareRecipient,
   unsuspendShareRecipient,
+  updateShareAccessInvite,
 } from '../controllers/share.controller';
 
 export const createShareRoutes = (): Router => {
@@ -30,6 +31,7 @@ export const createShareRoutes = (): Router => {
   router.get('/access/:token', asyncHandler(publicAccessByToken));
 
   router.get('/:shareId', authMiddleware, asyncHandler(getShare));
+  router.post('/:shareId/access', authMiddleware, asyncHandler(updateShareAccessInvite));
   router.post('/:shareId/revoke-all', authMiddleware, asyncHandler(revokeShareAll));
   router.post('/:shareId/accept', authMiddleware, asyncHandler(acceptShareInvite));
   router.post('/:shareId/decline', authMiddleware, asyncHandler(declineShareInvite));
