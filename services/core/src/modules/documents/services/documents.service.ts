@@ -56,7 +56,7 @@ export const toDocumentResponse = (doc: Record<string, unknown>): DocumentRespon
 
 export const listDocuments = async (
   userId: string,
-  opts?: { folderId?: string; onlyUnfiled?: boolean; limit?: number },
+  opts?: { folderId?: string; onlyUnfiled?: boolean; limit?: number; offset?: number },
 ): Promise<DocumentResponse[]> => {
   const extra: Record<string, unknown> = {};
   if (opts?.folderId) {
@@ -70,8 +70,10 @@ export const listDocuments = async (
   }
   // Omit folderId and onlyUnfiled → all documents (legacy list behavior).
   const limit = Math.min(Math.max(opts?.limit ?? 100, 1), 200);
+  const offset = Math.max(opts?.offset ?? 0, 0);
   const rows = await db.findMany(COLLECTIONS.documents, activeFilter(userId, extra), {
     sort: { updatedAt: -1 },
+    skip: offset,
     limit,
   });
   return rows.map((r) => toDocumentResponse(r as Record<string, unknown>));

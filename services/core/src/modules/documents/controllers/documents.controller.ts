@@ -164,9 +164,13 @@ export const getDocuments = async (req: Request, res: Response): Promise<void> =
       req.query.onlyUnfiled === '1' ||
       req.query.onlyUnfiled === 'true' ||
       req.query.onlyUnfiled === 'yes';
+    const limitRaw = typeof req.query.limit === 'string' ? Number(req.query.limit) : undefined;
+    const offsetRaw = typeof req.query.offset === 'string' ? Number(req.query.offset) : undefined;
     const data = await listDocuments(userId, {
       folderId,
       onlyUnfiled: !folderId && onlyUnfiled ? true : undefined,
+      limit: Number.isFinite(limitRaw) ? limitRaw : undefined,
+      offset: Number.isFinite(offsetRaw) ? offsetRaw : undefined,
     });
     const nasBaseUrl = nasConfig.baseUrl || null;
     const nasAccessToken = nasBaseUrl ? await getNasAccessToken() : null;
