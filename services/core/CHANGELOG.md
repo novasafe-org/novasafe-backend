@@ -1,5 +1,11 @@
 # Changelog
 
+## v1.1.59
+
+### Changed
+
+fix(documents): accept list limit and offset for paging
+
 ## v1.1.58
 
 ### Changed
