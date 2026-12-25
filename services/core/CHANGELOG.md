@@ -1,5 +1,11 @@
 # Changelog
 
+## v1.1.60
+
+### Changed
+
+feat(sharing): 2-day, 30-day, and never-expiring shares plus update-access
+
 ## v1.1.59
 
 ### Changed
