@@ -1,5 +1,11 @@
 # Changelog
 
+## v1.1.61
+
+### Changed
+
+fix(subscriptions): accept RevenueCat TRANSFER webhooks
+
 ## v1.1.60
 
 ### Changed
