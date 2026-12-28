@@ -85,6 +85,9 @@ export type RevenueCatWebhookEventBody = {
   app_user_id?: string;
   original_app_user_id?: string;
   aliases?: string[];
+  /** TRANSFER events carry these instead of app_user_id. */
+  transferred_from?: string[];
+  transferred_to?: string[];
   product_id?: string;
   entitlement_id?: string;
   entitlement_ids?: string[];

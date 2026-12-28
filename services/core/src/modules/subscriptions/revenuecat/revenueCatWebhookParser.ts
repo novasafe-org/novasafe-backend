@@ -15,6 +15,21 @@ export type ParsedRevenueCatWebhook = {
   raw: RevenueCatWebhookPayload;
 };
 
+function idList(value: unknown): string[] {
+  return Array.isArray(value) ? value.map((id) => String(id || "").trim()).filter(Boolean) : [];
+}
+
+/** Other NovaSafe users whose subscription changed because of a TRANSFER event. */
+export function resolveTransferPeerUserIds(
+  parsed: ParsedRevenueCatWebhook,
+  primaryUserId: string | null,
+): string[] {
+  if (parsed.eventType !== "TRANSFER") return [];
+  const event = parsed.raw.event;
+  const ids = [...idList(event?.transferred_to), ...idList(event?.transferred_from)];
+  return Array.from(new Set(ids)).filter((id) => id !== primaryUserId && ObjectId.isValid(id));
+}
+
 export function parseRevenueCatWebhookBody(body: unknown): ParsedRevenueCatWebhook | null {
   if (!body || typeof body !== "object") return null;
   const payload = body as RevenueCatWebhookPayload;
@@ -23,7 +38,16 @@ export function parseRevenueCatWebhookBody(body: unknown): ParsedRevenueCatWebho
 
   const eventId = String(event.id || payload.id || "").trim();
   const eventType = String(event.type || "UNKNOWN").trim().toUpperCase();
-  const appUserId = String(event.app_user_id || event.original_app_user_id || "").trim();
+  const transferIds = eventType === "TRANSFER"
+    ? [...idList(event.transferred_to), ...idList(event.transferred_from)]
+    : [];
+  const appUserId = String(
+    event.app_user_id ||
+      event.original_app_user_id ||
+      transferIds.find((id) => ObjectId.isValid(id)) ||
+      transferIds[0] ||
+      "",
+  ).trim();
 
   if (!eventId || !appUserId) return null;
 

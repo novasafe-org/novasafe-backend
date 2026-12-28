@@ -1,5 +1,9 @@
 import { verifyRevenueCatWebhookAuth } from "./revenueCatWebhookAuth";
-import { parseRevenueCatWebhookBody, resolveWebhookAppUserId } from "./revenueCatWebhookParser";
+import {
+  parseRevenueCatWebhookBody,
+  resolveTransferPeerUserIds,
+  resolveWebhookAppUserId,
+} from "./revenueCatWebhookParser";
 import { runPostSyncWebhookSideEffects } from "./revenueCatWebhookHandlers";
 import { refreshSubscriptionStateFromRevenueCat } from "./revenueCatSubscriberSync";
 import { webhookLog } from "./subscriptionLogger";
@@ -121,6 +125,13 @@ export async function processRevenueCatWebhook(
       lastEventType: parsed.eventType,
       source: "webhook",
     });
+
+    for (const peerId of resolveTransferPeerUserIds(parsed, userId)) {
+      await refreshSubscriptionStateFromRevenueCat(peerId, {
+        lastEventType: parsed.eventType,
+        source: "webhook",
+      });
+    }
 
     const email = user?.email ? String(user.email) : null;
     await runPostSyncWebhookSideEffects({
